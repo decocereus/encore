@@ -51,8 +51,8 @@ private struct SearchField: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(.primary.opacity(0.08), in: .capsule)
+        .frame(height: 36)
+        .background(.primary.opacity(0.08), in: .rect(cornerRadius: 11))
         .padding(.horizontal, 16)
         .onAppear { focused = true }
     }
@@ -79,17 +79,26 @@ private struct PlaylistList: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    NewPlaylistRow { model.startNewPlaylist(with: nil) }
                     let liked = model.library.filter(\.isLikedMusic)
                     let others = model.library.filter { !$0.isLikedMusic }
                     ForEach(liked) { playlist in
                         PlaylistRow(model: model, playlist: playlist, subtitle: "Your liked songs")
                     }
-                    if !others.isEmpty {
+                    HStack {
                         SectionLabel("Playlists")
-                        ForEach(others) { playlist in
-                            PlaylistRow(model: model, playlist: playlist, subtitle: playlist.subtitle)
+                        Spacer()
+                        Button { model.startNewPlaylist(with: nil) } label: {
+                            Label("New Playlist", systemImage: "plus")
                         }
+                        .buttonStyle(.plain)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 10)
+                        .padding(.trailing, 8)
+                        .help("New Playlist (⌘N)")
+                    }
+                    ForEach(others) { playlist in
+                        PlaylistRow(model: model, playlist: playlist, subtitle: playlist.subtitle)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -113,31 +122,6 @@ private struct SectionLabel: View {
             .padding(.horizontal, 8)
             .padding(.top, 14)
             .padding(.bottom, 4)
-    }
-}
-
-private struct NewPlaylistRow: View {
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(.primary.opacity(0.06))
-                    .strokeBorder(.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .overlay { Image(systemName: "plus").font(.title3).foregroundStyle(.secondary) }
-                    .frame(width: 48, height: 48)
-                Text("New Playlist").font(.callout.weight(.medium))
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .contentShape(.rect)
-            .background { if hovering { RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(0.07)) } }
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("New Playlist (⌘N)")
     }
 }
 

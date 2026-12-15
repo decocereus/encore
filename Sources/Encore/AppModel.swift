@@ -3,27 +3,11 @@ import Observation
 import WebKit
 
 enum DrawerTab: String, CaseIterable, Identifiable {
-    case nowPlaying, library
+    case nowPlaying = "Now Playing"
+    case upNext = "Up Next"
+    case library = "Library"
+
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .nowPlaying: "Now Playing"
-        case .library: "Library"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .nowPlaying: "play.circle"
-        case .library: "square.stack"
-        }
-    }
-}
-
-/// What fills the space above the title on Now Playing.
-enum NowPlayingPane {
-    case artwork, upNext
 }
 
 /// The New Playlist and Edit Details form that replaces the library list.
@@ -67,7 +51,6 @@ final class AppModel {
 
     var expanded = false
     var tab: DrawerTab = .nowPlaying
-    var pane: NowPlayingPane = .artwork
     var searchQuery = ""
     /// Google's sign-in page is showing in the drawer.
     var signingIn = false
@@ -155,13 +138,11 @@ final class AppModel {
     func play(_ playlist: Playlist, from track: Track? = nil) {
         player.play(playlist, startingAt: track)
         tab = .nowPlaying
-        pane = .artwork
     }
 
     func play(_ track: Track) {
         player.play(track)
         tab = .nowPlaying
-        pane = .artwork
     }
 
     // MARK: Saving to playlists

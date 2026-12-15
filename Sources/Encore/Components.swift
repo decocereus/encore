@@ -82,24 +82,24 @@ extension TrackRow where Actions == EmptyView {
     }
 }
 
-struct PlayPauseButton: View {
+struct Transport: View {
     let player: PlayerController
-    var size: CGFloat
+    var compact = false
+    var shortcuts = true
 
     var body: some View {
-        Button(action: player.togglePlayPause) {
-            Image(systemName: player.state.playing ? "pause.fill" : "play.fill")
-                .font(.system(size: size * 0.4, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: size, height: size)
-                .foregroundStyle(.white)
-                .background(Color.accentColor, in: .circle)
-                .contentShape(.circle)
+        let size: CGFloat = compact ? 30 : 44
+        let font: Font = compact ? .body : .title2
+        let playing = player.state.playing
+        HStack(spacing: compact ? 0 : 26) {
+            GlyphButton(symbol: "backward.fill", label: "Previous", size: size, font: font, action: player.previous)
+            GlyphButton(symbol: playing ? "pause.fill" : "play.fill",
+                        label: playing ? "Pause" : "Play", size: compact ? 32 : 52,
+                        font: compact ? .title3 : .title, action: player.togglePlayPause)
+                .disabled(!player.state.hasTrack)
+                .keyboardShortcut(shortcuts ? KeyboardShortcut(.space, modifiers: []) : nil)
+            GlyphButton(symbol: "forward.fill", label: "Next", size: size, font: font, action: player.next)
         }
-        .buttonStyle(.plain)
-        .disabled(!player.state.hasTrack)
-        .opacity(player.state.hasTrack ? 1 : 0.45)
-        .accessibilityLabel(player.state.playing ? "Pause" : "Play")
     }
 }
 
@@ -145,77 +145,61 @@ struct GlyphButton: View {
 
 struct Scrubber: View {
     let player: PlayerController
+    var compact = false
     @State private var dragging: Double?
+    @State private var hovering = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
             let state = player.state
             let position = dragging ?? state.position(at: context.date)
-            VStack(spacing: 2) {
-                Slider(value: Binding(get: { position }, set: { dragging = $0 }),
-                       in: 0...max(state.duration, 1)) { editing in
-                    if !editing, let target = dragging {
-                        player.seek(to: target)
-                        dragging = nil
-                    }
-                }
-                .controlSize(.small)
-                .tint(.primary)
-                .accessibilityLabel("Playback position")
-                HStack {
-                    Text(formatTime(position))
-                    Spacer()
-                    Text("-" + formatTime(max(0, state.duration - position)))
-                }
-                .contentTransition(.numericText())
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-/// The pill's seek bar: elapsed time, a mini slider, and the track length on one line.
-struct CompactScrubber: View {
-    let player: PlayerController
-    @State private var dragging: Double?
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let state = player.state
-            let position = dragging ?? state.position(at: context.date)
+            let duration = max(state.duration, 1)
             HStack(spacing: 8) {
-                Text(formatTime(position)).frame(width: 34, alignment: .trailing)
+                if !compact { Text(formatTime(position)) }
                 Slider(value: Binding(get: { position }, set: { dragging = $0 }),
-                       in: 0...max(state.duration, 1)) { editing in
+                       in: 0...duration) { editing in
                     if !editing, let target = dragging {
                         player.seek(to: target)
                         dragging = nil
                     }
                 }
-                .controlSize(.mini)
+                .controlSize(compact ? .mini : .small)
                 .tint(.primary)
                 .accessibilityLabel("Playback position")
-                Text(formatTime(state.duration)).frame(width: 34, alignment: .leading)
+                .accessibilityValue(formatTime(position) + " of " + formatTime(state.duration))
+                .opacity(compact && !hovering && dragging == nil ? 0 : 1)
+                .contentShape(.rect)
+                .overlay {
+                    if compact && !hovering && dragging == nil {
+                        GeometryReader { proxy in
+                            Capsule().fill(.primary.opacity(0.24))
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(.primary.opacity(0.85))
+                                        .frame(width: proxy.size.width * min(1, max(0, position / duration)))
+                                }
+                        }
+                        .frame(height: 2)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .onHover { hovering = $0 }
+                .overlay(alignment: .trailing) {
+                    if compact && (hovering || dragging != nil) {
+                        Text(formatTime(position) + " / " + formatTime(state.duration))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.regularMaterial, in: .capsule)
+                            .offset(x: -26, y: -16)
+                            .allowsHitTesting(false)
+                    }
+                }
+                if !compact { Text(formatTime(state.duration)) }
             }
-            .font(.caption2.monospacedDigit())
+            .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
-            .disabled(!state.hasTrack)
+            .disabled(!state.hasTrack || state.duration <= 0)
         }
-    }
-}
-
-/// Shown while a dictation app has the mic and the music is lowered.
-struct DuckBadge: View {
-    let appName: String
-
-    var body: some View {
-        Label("Lowered for \(appName)", systemImage: "waveform")
-            .symbolEffect(.variableColor.iterative, options: .repeating)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(.primary.opacity(0.1), in: .capsule)
+        .onChange(of: player.state.videoId) { dragging = nil }
     }
 }
 

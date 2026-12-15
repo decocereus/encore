@@ -1,6 +1,9 @@
 # Encore
 
-A menu bar player for YouTube Music on macOS. It's a small glass pill under the menu bar that shows what's playing, with play/pause. Click it and it grows into a drawer with the full player, your liked songs and playlists, search, and the queue.
+A menu bar player for YouTube Music on macOS. The compact player keeps the cover, track title, seek bar and playback controls together. Click the cover or title for Now Playing, or the chevron for Library.
+
+<details>
+<summary>Earlier interface (before Quiet)</summary>
 
 <p>
   <img src="docs/pill.png" width="300" alt="The compact pill under the menu bar: the current song, volume, and previous, pause and next buttons">
@@ -10,15 +13,17 @@ A menu bar player for YouTube Music on macOS. It's a small glass pill under the 
   <img src="docs/search.png" width="300" alt="Library search with song results and a mini now-playing header">
 </p>
 
+</details>
+
 Encore is an unofficial client. It isn't affiliated with or endorsed by Google or YouTube.
 
 ## What it does
 
-- **Play from the menu bar.** The pill shows the song and a play/pause button. Option-click the menu bar icon to play or pause without opening anything. Media keys, AirPods controls and Control Center work too.
+- **Play from the menu bar.** Click the speaker to adjust volume, then the checkmark to bring back the title. Hover over the seek bar to see the time. Option-click the menu bar icon to play or pause without opening anything. Media keys, AirPods controls and Control Center work too.
 - **Like and save from the pill.** The heart likes the song. The save button shows how many of your playlists already have it, and opens a menu with checkmarks to add or remove it, start a new playlist, or dislike the song.
-- **Expand when you want more.** The drawer has Now Playing (artwork, scrubber, volume, Up Next) and Library. Library's search field filters your playlists and searches YouTube Music at once.
+- **Expand when you want more.** Now Playing shows the large cover. Up Next and Library keep the compact player above the list. Library's search field filters your playlists and searches YouTube Music at once.
 - **Manage your playlists.** Create, rename, change privacy and delete playlists. Every song row has like, save and remove on hover and the same options on right-click. Removing a song gives you a few seconds to undo. Hover a playlist to play it without opening it.
-- **Keys.** Space plays and pauses, L likes and D dislikes on Now Playing, ⌘N starts a new playlist, and Esc collapses the drawer.
+- **Keys.** In Now Playing and Up Next, Space plays or pauses, L likes and D dislikes. In the drawer, ⌘N starts a new playlist and Esc collapses the player.
 - **Sign in once, inside the panel.** Google's sign-in page opens in the drawer itself. Approve on your phone or use your password, and Encore stays signed in.
 - **Lower the music while you dictate.** When a dictation app such as [Hex](https://github.com/kitlangton/Hex) opens the microphone, Encore fades the music down, then brings it back when you stop talking. You choose which apps trigger this, and how quiet the music gets, in Settings.
 - **Several accounts.** Each Encore account keeps its own Google sign-in. Switch between them from the account menu.
