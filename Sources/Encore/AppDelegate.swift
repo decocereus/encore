@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updates = Updates()
     private var model: AppModel!
     private var nowPlaying: NowPlaying!
+    private var unlockGuard: UnlockGuard!
     private var statusItem: NSStatusItem!
     private var panel: PlayerPanel!
     private var settingsWindow: NSWindow?
@@ -51,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.hidePanel = { [weak self] in self?.hidePanel() }
         model.showPanel = { [weak self] in self?.showPanel() }
         nowPlaying = NowPlaying(player: player)
+        unlockGuard = UnlockGuard(player: player)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {

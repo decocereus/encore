@@ -106,6 +106,8 @@ final class PlayerController: NSObject {
 
     private(set) var state = TrackState()
     private(set) var pageLoaded = false
+    /// While set, the page pauses any playback that starts. Encore's own controls clear it; see UnlockGuard.
+    @ObservationIgnored private(set) var isHoldingPause = false
 
     private static let home = URL(string: "https://music.youtube.com")!
     // Google refuses sign-in from user agents it doesn't recognise, so present as Safari.
@@ -151,11 +153,22 @@ final class PlayerController: NSObject {
         webView?.load(URLRequest(url: Self.home))
     }
 
-    func togglePlayPause() { run("toggle()") }
-    func play() { run("play()") }
+    func togglePlayPause() { userCommand("toggle()") }
+    func play() { userCommand("play()") }
     func pause() { run("pause()") }
-    func next() { run("next()") }
-    func previous() { run("prev()") }
+    func next() { userCommand("next()") }
+    func previous() { userCommand("prev()") }
+
+    func holdPause(_ on: Bool) {
+        isHoldingPause = on
+        run("hold(\(on))")
+    }
+
+    /// A command the user gave, so playback it starts is wanted.
+    private func userCommand(_ call: String) {
+        if isHoldingPause { holdPause(false) }
+        run(call)
+    }
 
     func seek(to seconds: Double) {
         state.position = seconds
@@ -168,13 +181,15 @@ final class PlayerController: NSObject {
         run("setVolume(\(Int(volume.rounded())))")
     }
 
-    func playQueueItem(_ item: QueueItem) { run("playQueueItem(\(item.index))") }
+    func playQueueItem(_ item: QueueItem) { userCommand("playQueueItem(\(item.index))") }
 
     func play(_ result: Track) {
+        if isHoldingPause { holdPause(false) }
         callBridge("playVideo(videoId)", arguments: ["videoId": result.videoId])
     }
 
     func play(_ collection: Playlist, startingAt track: Track? = nil) {
+        if isHoldingPause { holdPause(false) }
         callBridge("playPlaylist(id, videoId)", arguments: ["id": collection.id, "videoId": track?.videoId ?? NSNull()])
     }
 
@@ -331,6 +346,8 @@ final class PlayerController: NSObject {
                              thumb: url(q["thumb"]),
                              selected: q["selected"] as? Bool ?? false)
         }
+        // A reloaded page has lost the hold, so pause from here as well.
+        if isHoldingPause, next.playing { run("pause()") }
         state = next
         onState?(next)
     }

@@ -14,7 +14,12 @@ final class NowPlaying {
         func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor () -> Void) {
             command.isEnabled = true
             command.addTarget { _ in
-                Task { @MainActor in action() }
+                Task { @MainActor in
+                    // Headphones reconnecting after the Mac wakes send Play. While the player holds a pause, the
+                    // user didn't ask for it.
+                    guard !player.isHoldingPause else { return }
+                    action()
+                }
                 return .success
             }
         }

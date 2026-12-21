@@ -83,6 +83,13 @@ let bridgeScript = #"""
     if (Math.abs(v.volume - target) > 0.005) v.volume = target;
   }
 
+  // Encore holds playback paused while the Mac is locked or just unlocked. Registered before the reporters below so
+  // the pause lands before Swift hears about the play.
+  let holdPaused = false;
+  document.addEventListener('play', (e) => {
+    if (holdPaused && e.target instanceof HTMLMediaElement) e.target.pause();
+  }, true);
+
   for (const ev of ['play', 'playing', 'pause', 'seeked', 'ended', 'waiting', 'loadedmetadata', 'volumechange']) {
     document.addEventListener(ev, () => report(true), true);
   }
@@ -253,6 +260,7 @@ let bridgeScript = #"""
       else location.href = '/watch?v=' + encodeURIComponent(videoId);
     },
     duck(factor) { duckFactor = factor; applyDuck(); },
+    hold(on) { holdPaused = on; },
     // Playlists saved or created by the signed-in account. Liked Music ("VLLM") is part of this list.
     async account() {
       const json = await innertube('account/account_menu', {});
