@@ -90,13 +90,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
                         kind: .FloatingPanel {
                             size: ui.app.Size { w: PANEL_WIDTH, h: panel_h }
                             focus: .NonActivating
-                            close: .Hide
+                            close: .Ask
                             visible: s.panel_visible
                         }
                         theme: .Dark
                         capacity: 1024u64
                     }
                 )
+                sh.on_close(.QuitApp)
                 if s.settings_open {
                     sh.window_with(
                         .Settings

@@ -1639,6 +1639,9 @@ pub fn AppState.update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) n
         .CloseSettings => {
             s.settings_open = false
         }
+        .QuitApp => {
+            s.should_quit = true
+        }
 
         .PlayPause => s.user_cmd("toggle()")
         .NextTrack => s.user_cmd("next()")

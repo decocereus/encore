@@ -623,6 +623,11 @@ static EncoreCoordinator *g_coord = nil;
     watch(ws, NSWorkspaceSessionDidBecomeActiveNotification, @"session_become");
 }
 
+- (void)updaterWillRelaunchApplication:(id)updater {
+    (void)updater;
+    push_json_dict(@{ @"kind": @"menu", @"action": @"quit" });
+}
+
 - (void)tryLoadSparkle {
     NSString *fwPath = [[[NSBundle mainBundle] privateFrameworksPath] stringByAppendingPathComponent:@"Sparkle.framework"];
     if (fwPath && [[NSFileManager defaultManager] fileExistsAtPath:fwPath]) {
@@ -636,7 +641,7 @@ static EncoreCoordinator *g_coord = nil;
             id obj = [cls alloc];
             typedef id (*InitFn)(id, SEL, BOOL, id, id);
             InitFn fn = (InitFn)[obj methodForSelector:sel];
-            self.sparkleController = fn(obj, sel, YES, nil, nil);
+            self.sparkleController = fn(obj, sel, YES, self, nil);
         }
     }
 }
@@ -1125,6 +1130,13 @@ int32_t encore_mac_init(void) {
 
 void encore_mac_shutdown(void) {
     @autoreleasepool {
+        // Notify Sparkle and any AppKit observers that the app is terminating cleanly,
+        // since Blood's ui.app runner pumps events manually instead of calling [NSApp run].
+        if (NSApp) {
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:NSApplicationWillTerminateNotification
+                              object:NSApp];
+        }
         if (g_coord) {
             [g_coord removePanelMonitors];
             [g_coord hideSignIn];

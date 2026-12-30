@@ -328,6 +328,7 @@ pub enum Msg {
     EscapePressed
     ToggleVolumeBar
     CloseSettings
+    QuitApp
 
     // Transport & audio
     PlayPause
