@@ -3,7 +3,7 @@
 # update feed build/appcast.xml.
 #
 #   ./release.sh                  # build, sign, notarize, staple
-#   ./release.sh --publish        # also create GitHub release v<version>
+#   ./release.sh --publish        # also push and create GitHub release v<version>
 #   ./release.sh --skip-notarize  # sign only, for testing the pipeline
 #
 # Before each release, raise CFBundleShortVersionString and CFBundleVersion in
@@ -20,7 +20,7 @@ cd "$(dirname "$0")"
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Amartya Singh (FLKT9MQCZ6)}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-encore-notary}"
 REPO=decocereus/encore
-SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
+SPARKLE_BIN=.build/sparkle/bin
 PUBLISH=0
 NOTARIZE=1
 for arg in "$@"; do
@@ -55,8 +55,8 @@ if [ "$PUBLISH" = 1 ]; then
   git push origin HEAD
 fi
 
-echo "==> Building Encore $VERSION ($BUILD), arm64 + x86_64"
-SIGN_IDENTITY="$IDENTITY" ./build.sh --universal
+echo "==> Building Encore $VERSION ($BUILD) (Blood native arm64)"
+SIGN_IDENTITY="$IDENTITY" ./build.sh
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 echo "==> Making $DMG"

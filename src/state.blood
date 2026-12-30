@@ -1,0 +1,1857 @@
+namespace encore
+
+pub enum PopupAction {
+    PlayTrack { pub track: Track, pub playlist: Option<Playlist> }
+    Rate { pub track: Track, pub status: LikeStatus, pub playlist: Option<Playlist> }
+    ToggleSave { pub track: Track, pub choice: PlaylistChoice, pub include: bool }
+    StartNewPlaylist { pub seed: Option<Track> }
+    RemoveTrack { pub track: Track, pub playlist: Playlist }
+    SignIn
+    ReloadPlaylists
+    SelectProfile { pub id: str }
+    AddAccount
+    PrevTrack
+    NextTrack
+    OpenSettings
+    QuitApp
+    EditPlaylist
+    RequestDeletePlaylist
+}
+
+pub struct PendingImageUpload {
+    pub url: str
+    pub req_id: u64
+    pub w: u64
+    pub h: u64
+    pub byte_len: u64
+}
+
+pub struct AppState {
+    // Window & shell state
+    pub panel_visible: bool = false
+    pub panel_host: u64 = 0u64
+    pub panel_configured: bool = false
+    pub panel_glass_set: bool = false
+    pub panel_last_h: u64 = 96u64
+    pub settings_open: bool = false
+    pub settings_host: u64 = 0u64
+    pub settings_tab: SettingsTab = .General
+    pub should_quit: bool = false
+
+    // Drawer / UI state
+    pub expanded: bool = false
+    pub tab: DrawerTab = .NowPlaying
+    pub showing_volume: bool = false
+    pub signing_in: bool = false
+    pub signin_attached: bool = false
+    pub signin_loading: bool = true
+    pub scrubbing: Option<f64> = .None
+    pub now_ns: u64 = 0u64
+
+    // Player & WebKit bridge
+    pub player: TrackState = TrackState {}
+    pub page_loaded: bool = false
+    pub is_holding_pause: bool = false
+    pub last_video_id_liked: str = ""
+    pub last_signed_in_profile: str = ""
+
+    // Unlock guard
+    pub ug_locked: bool = false
+    pub ug_asleep: bool = false
+    pub ug_screens_asleep: bool = false
+    pub ug_switched_out: bool = false
+    pub ug_away: bool = false
+    pub ug_release_ns: u64 = 0u64
+
+    // Dictation ducker
+    pub ducked: bool = false
+    pub duck_active_app_id: str = ""
+    pub duck_active_app_name: str = ""
+    pub duck_factor: f64 = 1.0
+    pub duck_release_ns: u64 = 0u64
+    pub fade_active: bool = false
+    pub fade_start: f64 = 1.0
+    pub fade_target: f64 = 1.0
+    pub fade_began_ns: u64 = 0u64
+    pub fade_duration_ns: u64 = 250_000_000u64
+
+    // Library, playlists, search
+    pub search_query: str = ""
+    pub search_debounce_ns: u64 = 0u64
+    pub search_serial: u64 = 0u64
+    pub search_results: Vec<Track> = []
+    pub searching: bool = false
+    pub search_error: Option<str> = .None
+
+    pub library: Vec<Playlist> = []
+    pub library_loading: bool = false
+    pub library_error: Option<str> = .None
+    pub open_playlist: Option<Playlist> = .None
+    pub detail: Option<PlaylistDetail> = .None
+    pub detail_error: Option<str> = .None
+    pub confirming_delete: bool = false
+    pub form: Option<PlaylistForm> = .None
+    pub pending_removal: Option<PendingRemoval> = .None
+    pub toast: Option<Toast> = .None
+    pub next_toast_id: u64 = 1u64
+
+    // Playlist membership & like cache
+    pub editable_playlists: Vec<PlaylistChoice> = []
+    pub membership: Map<str, Set<str>> = std.Map.new()
+    pub playlists_loaded: bool = false
+    pub playlists_error: Option<str> = .None
+    pub indexed_ns: u64 = 0u64
+    pub known_likes: Map<str, LikeStatus> = std.Map.new()
+
+    // Sign-in post-finish account naming wait
+    pub waiting_account_name: bool = false
+    pub waiting_account_deadline_ns: u64 = 0u64
+
+    // Persistence & updates
+    pub persisted: PersistedState = PersistedState {}
+    pub bundle: BundleInfo = BundleInfo {}
+    pub update_status: str = ""
+    pub update_url: str = ""
+    pub last_checked_text: str = "Never checked"
+
+    // RPC & image & popup bookkeeping
+    pub next_rpc_id: u64 = 1u64
+    pub rpcs: Vec<RpcTag> = []
+    pub next_img_req_id: u64 = 1u64
+    pub img_requested: Map<str, u64> = std.Map.new()
+    pub img_req_url: Map<u64, str> = std.Map.new()
+    pub img_ids: Map<str, ui.ImageId> = std.Map.new()
+    pub img_lru: Vec<str> = []
+    pub pending_uploads: Vec<PendingImageUpload> = []
+    pub popup_actions: Vec<PopupAction> = []
+}
+
+pub fn AppState.init() -> AppState needs { std.sys.Env, std.sys.Fs, EncoreMac } {
+    let persisted = load_persisted_state()
+    let bundle = read_bundle_info()
+    let s = AppState {
+        persisted
+        bundle
+        now_ns: std.perf.now_ns()
+    }
+    let cur_id = s.persisted.current_profile_id.clone()
+    load_profile_str(cur_id)
+    s
+}
+
+pub fn AppState.current_profile_name(s: AppState) -> str {
+    for p in s.persisted.profiles {
+        if p.id == s.persisted.current_profile_id {
+            return p.name.clone()
+        }
+    }
+    "Default"
+}
+
+pub fn AppState.current_track(s: AppState) -> Option<Track> {
+    if !s.player.has_track() || s.player.video_id.len() == 0u64 {
+        return .None
+    }
+    .Some(Track {
+        video_id: s.player.video_id.clone()
+        title: s.player.title.clone()
+        subtitle: s.player.artist.clone()
+        thumb: s.player.art_url.clone()
+    })
+}
+
+pub fn AppState.ducked_for(s: AppState) -> Option<str> {
+    if !s.ducked || s.duck_active_app_id.len() == 0u64 {
+        return .None
+    }
+    if s.duck_active_app_name.len() > 0u64 {
+        .Some(s.duck_active_app_name.clone())
+    } else {
+        .Some("dictation")
+    }
+}
+
+pub fn AppState.like_status_of(s: AppState, track: Track, playlist: Option<Playlist>) -> LikeStatus {
+    if s.known_likes.lookup_str(track.video_id.clone()) is .Some(st) {
+        return st
+    }
+    if track.like_status is .Some(st) {
+        return st
+    }
+    if playlist is .Some(p) {
+        if p.is_liked_music() { return .Like }
+    }
+    .Indifferent
+}
+
+pub fn AppState.contains_in_playlist(s: AppState, video_id: str, playlist_id: str) -> bool {
+    if s.membership.get_view_str(playlist_id) is .Some(set_v) {
+        set_v.contains_str(video_id)
+    } else {
+        false
+    }
+}
+
+pub fn AppState.saved_playlist_count(s: AppState, video_id: str) -> u64 {
+    let n: u64 = 0u64
+    for c in s.editable_playlists {
+        if s.contains_in_playlist(video_id, c.id) {
+            n += 1u64
+        }
+    }
+    n
+}
+
+pub fn AppState.panel_height(s: AppState) -> f32 {
+    if s.expanded { DRAWER_HEIGHT } else { PILL_HEIGHT }
+}
+
+pub fn AppState.request_image(mut s: AppState, url: str, target_px: u32) needs { EncoreMac } {
+    if url.len() == 0u64 { return }
+    if s.img_ids.contains_str(url.clone()) || s.img_requested.contains_str(url.clone()) {
+        return
+    }
+    let id = s.next_img_req_id
+    s.next_img_req_id += 1u64
+    s.img_requested.insert(url.clone(), id)
+    s.img_req_url.insert(id, url.clone())
+    fetch_image_str(id, url, target_px)
+}
+
+pub fn AppState.show_toast(mut s: AppState, text: str, has_undo: bool) {
+    let id = s.next_toast_id
+    s.next_toast_id += 1u64
+    s.toast = .Some(Toast {
+        id
+        text: text.clone()
+        has_undo
+        expires_ns: s.now_ns + 4_000_000_000u64
+    })
+}
+
+fn AppState.reset_account_state(mut s: AppState) {
+    s.library = []
+    s.library_loading = false
+    s.library_error = .None
+    s.open_playlist = .None
+    s.detail = .None
+    s.detail_error = .None
+    s.confirming_delete = false
+    s.editable_playlists = []
+    s.membership.clear()
+    s.indexed_ns = 0u64
+    s.playlists_loaded = false
+    s.playlists_error = .None
+    s.known_likes.clear()
+    s.form = .None
+    s.pending_removal = .None
+    s.last_video_id_liked = ""
+    s.last_signed_in_profile = ""
+}
+
+// MARK: - Bridge RPCs
+
+fn AppState.send_rpc(mut s: AppState, kind: RpcKind, script: str, args_json: str, retry: bool) needs { EncoreMac } {
+    let id = s.next_rpc_id
+    s.next_rpc_id += 1u64
+    s.rpcs.push(RpcTag { id, kind: kind.clone() })
+    ask_js_str(id, script, args_json, retry)
+}
+
+fn AppState.hold_pause(mut s: AppState, on: bool) needs { EncoreMac } {
+    s.is_holding_pause = on
+    run_js_str(if on { "hold(true)" } else { "hold(false)" })
+}
+
+fn AppState.user_cmd(mut s: AppState, call: str) needs { EncoreMac } {
+    if s.is_holding_pause { s.hold_pause(false) }
+    run_js_str(call)
+}
+
+pub fn AppState.load_library(mut s: AppState, force: bool) needs { EncoreMac } {
+    if (!force && s.library.len() > 0u64) || s.library_loading { return }
+    s.library_loading = true
+    s.send_rpc(.Library, "return await window.__ytmbar.library()", "{}", true)
+}
+
+pub fn AppState.load_playlists(mut s: AppState, force: bool, reindex: bool) needs { EncoreMac } {
+    if !force && !reindex && s.playlists_loaded { return }
+    s.send_rpc(.EditablePlaylists { reindex }, "return await window.__ytmbar.addablePlaylists()", "{}", true)
+}
+
+pub fn AppState.open_playlist_req(mut s: AppState, playlist: Playlist) needs { EncoreMac } {
+    let changed = match s.open_playlist {
+        .Some(cur) => cur.id != playlist.id
+        .None => true
+    }
+    if changed {
+        s.detail = .None
+        s.confirming_delete = false
+    }
+    s.open_playlist = .Some(playlist.clone())
+    s.detail_error = .None
+    let args = "{\"id\":${json_escape(playlist.id.clone())}}"
+    s.send_rpc(.Playlist { playlist: playlist.clone() }, "return await window.__ytmbar.playlist(id)", args, true)
+}
+
+fn AppState.refresh_detail_if_showing(mut s: AppState, browse_id: str) needs { EncoreMac } {
+    if s.open_playlist is .Some(p) {
+        if p.id == browse_id {
+            s.open_playlist_req(p.clone())
+        }
+    }
+}
+
+fn AppState.load_like_status(mut s: AppState, video_id: str) needs { EncoreMac } {
+    if video_id.len() == 0u64 || s.known_likes.contains_str(video_id.clone()) { return }
+    let args = "{\"videoId\":${json_escape(video_id.clone())}}"
+    s.send_rpc(.LikeStatus { video_id: video_id.clone() }, "return await window.__ytmbar.likeStatus(videoId)", args, true)
+}
+
+fn AppState.rate_track(mut s: AppState, track: Track, status: LikeStatus, playlist: Option<Playlist>) needs { EncoreMac } {
+    let old = s.like_status_of(track.clone(), playlist.clone())
+    let new_st = if old == status { LikeStatus.Indifferent } else { status }
+    s.known_likes.insert(track.video_id.clone(), new_st)
+    let in_liked = match s.open_playlist {
+        .Some(p) => p.is_liked_music()
+        .None => false
+    }
+    let args = "{\"videoId\":${json_escape(track.video_id.clone())},\"status\":${json_escape(new_st.raw())}}"
+    s.send_rpc(
+        .Rate {
+            video_id: track.video_id.clone()
+            old
+            new: new_st
+            in_liked_music: in_liked
+            title: track.title.clone()
+        }
+        "return await window.__ytmbar.rate(videoId, status)"
+        args
+        true
+    )
+}
+
+fn AppState.set_saved_in_playlist(mut s: AppState, track: Track, choice: PlaylistChoice, include: bool) needs { EncoreMac } {
+    s.apply_membership_local(choice.id.clone(), track.video_id.clone(), include)
+    let inc_s = if include { "true" } else { "false" }
+    let args = "{\"playlistId\":${json_escape(choice.id.clone())},\"videoId\":${json_escape(track.video_id.clone())},\"include\":${inc_s}}"
+    s.send_rpc(
+        .SetInPlaylist {
+            video_id: track.video_id.clone()
+            playlist_id: choice.id.clone()
+            playlist_title: choice.title.clone()
+            browse_id: choice.browse_id()
+            include
+        }
+        "return await window.__ytmbar.setInPlaylist(playlistId, videoId, include)"
+        args
+        true
+    )
+}
+
+fn AppState.apply_membership_local(mut s: AppState, playlist_id: str, video_id: str, include: bool) {
+    let cur = s.membership.lookup_str(playlist_id.clone()) ?? std.Set.new()
+    if include {
+        let _ = cur.insert(video_id.clone())
+    } else {
+        let _ = cur.remove(video_id)
+    }
+    s.membership.insert(playlist_id.clone(), move cur)
+}
+
+fn AppState.commit_removal(mut s: AppState, pending: PendingRemoval) needs { EncoreMac } {
+    if s.open_playlist is .Some(open) {
+        if open.id == pending.playlist.id {
+            if s.detail is .Some(det) {
+                let kept: Vec<Track> = []
+                for tr in det.tracks {
+                    if tr.video_id != pending.track.video_id {
+                        kept.push(tr.clone())
+                    }
+                }
+                let updated = PlaylistDetail {
+                    playlist: det.playlist.clone()
+                    tracks: move kept
+                    editable: det.editable
+                    privacy: det.privacy
+                }
+                s.detail = .Some(move updated)
+            }
+        }
+    }
+    if s.pending_removal is .Some(cur) {
+        if cur.id == pending.id {
+            s.pending_removal = .None
+        }
+    }
+    if pending.playlist.is_liked_music() {
+        s.known_likes.insert(pending.track.video_id.clone(), .Indifferent)
+        let args = "{\"videoId\":${json_escape(pending.track.video_id.clone())},\"status\":\"INDIFFERENT\"}"
+        s.send_rpc(.CommitRemoval { pending: pending.clone() }, "return await window.__ytmbar.rate(videoId, status)", args, true)
+    } else {
+        s.apply_membership_local(pending.playlist.playlist_id(), pending.track.video_id.clone(), false)
+        let pid = pending.playlist.playlist_id()
+        let args = "{\"playlistId\":${json_escape(pid)},\"videoId\":${json_escape(pending.track.video_id.clone())},\"include\":false}"
+        s.send_rpc(.CommitRemoval { pending: pending.clone() }, "return await window.__ytmbar.setInPlaylist(playlistId, videoId, include)", args, true)
+    }
+}
+
+// MARK: - Panel Show/Hide & Sign-In WebView Sync
+
+pub fn AppState.show_panel(mut s: AppState) needs { EncoreMac } {
+    s.panel_visible = true
+    s.panel_configured = false
+}
+
+pub fn AppState.hide_panel(mut s: AppState) needs { EncoreMac } {
+    if !s.panel_visible { return }
+    s.panel_visible = false
+    s.expanded = false
+    s.showing_volume = false
+    s.signing_in = false
+    s.signin_attached = false
+    s.panel_configured = false
+    if s.panel_host != 0u64 {
+        EncoreMac.hide_panel(s.panel_host)
+    }
+}
+
+fn AppState.auto_hide(mut s: AppState) needs { EncoreMac } {
+    if s.signing_in { return }
+    s.hide_panel()
+}
+
+pub fn AppState.sync_native_panel(mut s: AppState) needs { EncoreMac } {
+    if s.panel_host == 0u64 { return }
+    if s.panel_visible {
+        let want_h: u64 = if s.expanded { DRAWER_HEIGHT.to_u64() } else { PILL_HEIGHT.to_u64() }
+        if !s.panel_configured {
+            EncoreMac.configure_panel(s.panel_host, PANEL_WIDTH.to_u64(), want_h)
+            s.panel_configured = true
+            s.panel_last_h = want_h
+        } else if s.panel_last_h != want_h {
+            EncoreMac.resize_panel(s.panel_host, PANEL_WIDTH.to_u64(), want_h)
+            s.panel_last_h = want_h
+        }
+        if s.signing_in && s.expanded {
+            if !s.signin_attached {
+                EncoreMac.signin_show(s.panel_host, 8.0, 52.0, PANEL_WIDTH - 16.0, DRAWER_HEIGHT - 60.0)
+                s.signin_attached = true
+            }
+        } else if s.signin_attached {
+            EncoreMac.signin_hide()
+            s.signin_attached = false
+        }
+    } else if s.signin_attached {
+        EncoreMac.signin_hide()
+        s.signin_attached = false
+    }
+}
+
+// MARK: - Native Popup Menus
+
+fn AppState.push_popup_action(mut s: AppState, move act: PopupAction) -> str {
+    let idx = s.popup_actions.len()
+    s.popup_actions.push(move act)
+    "${idx}"
+}
+
+fn append_menu_item(mut b: std.bytes.Bytes, label: str, id: str, checked: bool, enabled: bool, first: bool) {
+    if !first { b.push_byte(44u8) }
+    b.push_str("{\"kind\":\"item\",\"label\":")
+    b.push_str(json_escape(label))
+    b.push_str(",\"id\":")
+    b.push_str(json_escape(id))
+    b.push_str(",\"checked\":")
+    b.push_str(if checked { "true" } else { "false" })
+    b.push_str(",\"enabled\":")
+    b.push_str(if enabled { "true" } else { "false" })
+    b.push_byte(125u8)
+}
+
+fn append_menu_sep(mut b: std.bytes.Bytes, first: bool) {
+    if !first { b.push_byte(44u8) }
+    b.push_str("{\"kind\":\"sep\"}")
+}
+
+fn append_menu_header(mut b: std.bytes.Bytes, label: str, first: bool) {
+    if !first { b.push_byte(44u8) }
+    b.push_str("{\"kind\":\"header\",\"label\":")
+    b.push_str(json_escape(label))
+    b.push_byte(125u8)
+}
+
+fn AppState.append_save_items_json(mut s: AppState, mut b: std.bytes.Bytes, track: Track, first_in: bool) -> bool {
+    let first = first_in
+    if !s.player.signed_in {
+        let id = s.push_popup_action(.SignIn)
+        append_menu_item(mut b, "Sign In to Save…", id, false, true, first)
+        return false
+    }
+    if !s.playlists_loaded {
+        if s.playlists_error is .Some(_) {
+            let id = s.push_popup_action(.ReloadPlaylists)
+            append_menu_item(mut b, "Try Loading Playlists Again", id, false, true, first)
+            first = false
+        } else {
+            append_menu_header(mut b, "Loading playlists…", first)
+            first = false
+        }
+    }
+    let choices = s.editable_playlists.clone()
+    for c in choices {
+        let saved = s.contains_in_playlist(track.video_id, c.id)
+        let id = s.push_popup_action(.ToggleSave { track: track.clone(), choice: c.clone(), include: !saved })
+        append_menu_item(mut b, c.title, id, saved, true, first)
+        first = false
+    }
+    append_menu_sep(mut b, first)
+    first = false
+    let nid = s.push_popup_action(.StartNewPlaylist { seed: .Some(track.clone()) })
+    append_menu_item(mut b, "New Playlist…", nid, false, true, first)
+    false
+}
+
+fn AppState.open_save_menu(mut s: AppState, track: Track, x: f32, y: f32, include_rating: bool) needs { EncoreMac } {
+    if s.panel_host == 0u64 { return }
+    s.popup_actions.clear()
+    let b = std.bytes.Bytes.new()
+    b.push_byte(91u8) // '['
+    let first = s.append_save_items_json(mut b, track.clone(), true)
+    if include_rating && s.player.signed_in {
+        append_menu_sep(mut b, first)
+        let st = s.like_status_of(track.clone(), .None)
+        let lid = s.push_popup_action(.Rate { track: track.clone(), status: .Like, playlist: .None })
+        append_menu_item(mut b, "Like", lid, st == .Like, true, false)
+        let did = s.push_popup_action(.Rate { track: track.clone(), status: .Dislike, playlist: .None })
+        append_menu_item(mut b, "Dislike", did, st == .Dislike, true, false)
+    }
+    b.push_byte(93u8) // ']'
+    EncoreMac.popup_menu(s.panel_host, x, y, b.view_of())
+}
+
+fn AppState.open_track_menu(mut s: AppState, track: Track, playlist: Option<Playlist>, removable: bool, x: f32, y: f32) needs { EncoreMac } {
+    if s.panel_host == 0u64 { return }
+    s.popup_actions.clear()
+    let b = std.bytes.Bytes.new()
+    b.push_byte(91u8)
+    let pid = s.push_popup_action(.PlayTrack { track: track.clone(), playlist: playlist.clone() })
+    append_menu_item(mut b, "Play", pid, false, true, true)
+    if s.player.signed_in {
+        append_menu_sep(mut b, false)
+        let st = s.like_status_of(track.clone(), playlist.clone())
+        let lid = s.push_popup_action(.Rate { track: track.clone(), status: .Like, playlist: playlist.clone() })
+        append_menu_item(mut b, "Like", lid, st == .Like, true, false)
+        let did = s.push_popup_action(.Rate { track: track.clone(), status: .Dislike, playlist: playlist.clone() })
+        append_menu_item(mut b, "Dislike", did, st == .Dislike, true, false)
+    }
+    append_menu_sep(mut b, false)
+    b.push_str(",{\"kind\":\"submenu\",\"label\":\"Save to Playlist\",\"items\":[")
+    let _ = s.append_save_items_json(mut b, track.clone(), true)
+    b.push_str("]}")
+    if removable {
+        if playlist is .Some(p) {
+            let lbl = if p.is_liked_music() { "Remove from Liked Songs" } else { "Remove from This Playlist" }
+            let rid = s.push_popup_action(.RemoveTrack { track: track.clone(), playlist: p.clone() })
+            append_menu_item(mut b, lbl, rid, false, true, false)
+        }
+    }
+    b.push_byte(93u8)
+    EncoreMac.popup_menu(s.panel_host, x, y, b.view_of())
+}
+
+fn AppState.open_account_menu(mut s: AppState, x: f32, y: f32) needs { EncoreMac } {
+    if s.panel_host == 0u64 { return }
+    s.popup_actions.clear()
+    let b = std.bytes.Bytes.new()
+    b.push_byte(91u8)
+    append_menu_header(mut b, "Accounts", true)
+    let profs = s.persisted.profiles.clone()
+    for p in profs {
+        let is_cur = p.id == s.persisted.current_profile_id
+        let id = s.push_popup_action(.SelectProfile { id: p.id.clone() })
+        append_menu_item(mut b, p.name.clone(), id, is_cur, true, false)
+    }
+    let add_id = s.push_popup_action(.AddAccount)
+    append_menu_item(mut b, "Add Account…", add_id, false, true, false)
+    if !s.player.signed_in {
+        let si_id = s.push_popup_action(.SignIn)
+        append_menu_item(mut b, "Sign In…", si_id, false, true, false)
+    }
+    append_menu_sep(mut b, false)
+    let prev_id = s.push_popup_action(.PrevTrack)
+    append_menu_item(mut b, "Previous", prev_id, false, true, false)
+    let next_id = s.push_popup_action(.NextTrack)
+    append_menu_item(mut b, "Next", next_id, false, true, false)
+    append_menu_sep(mut b, false)
+    let set_id = s.push_popup_action(.OpenSettings)
+    append_menu_item(mut b, "Settings…", set_id, false, true, false)
+    let quit_id = s.push_popup_action(.QuitApp)
+    append_menu_item(mut b, "Quit Encore", quit_id, false, true, false)
+    b.push_byte(93u8)
+    EncoreMac.popup_menu(s.panel_host, x, y, b.view_of())
+}
+
+fn AppState.open_pill_context_menu(mut s: AppState, x: f32, y: f32) needs { EncoreMac } {
+    if s.panel_host == 0u64 { return }
+    s.popup_actions.clear()
+    let b = std.bytes.Bytes.new()
+    b.push_byte(91u8)
+    let prev_id = s.push_popup_action(.PrevTrack)
+    append_menu_item(mut b, "Previous", prev_id, false, true, true)
+    let next_id = s.push_popup_action(.NextTrack)
+    append_menu_item(mut b, "Next", next_id, false, true, false)
+    append_menu_sep(mut b, false)
+    let set_id = s.push_popup_action(.OpenSettings)
+    append_menu_item(mut b, "Settings…", set_id, false, true, false)
+    let quit_id = s.push_popup_action(.QuitApp)
+    append_menu_item(mut b, "Quit Encore", quit_id, false, true, false)
+    b.push_byte(93u8)
+    EncoreMac.popup_menu(s.panel_host, x, y, b.view_of())
+}
+
+fn AppState.open_playlist_menu(mut s: AppState, x: f32, y: f32) needs { EncoreMac } {
+    if s.panel_host == 0u64 { return }
+    s.popup_actions.clear()
+    let b = std.bytes.Bytes.new()
+    b.push_byte(91u8)
+    let eid = s.push_popup_action(.EditPlaylist)
+    append_menu_item(mut b, "Edit Details…", eid, false, true, true)
+    append_menu_sep(mut b, false)
+    let did = s.push_popup_action(.RequestDeletePlaylist)
+    append_menu_item(mut b, "Delete Playlist…", did, false, true, false)
+    b.push_byte(93u8)
+    EncoreMac.popup_menu(s.panel_host, x, y, b.view_of())
+}
+
+// MARK: - Ducker & UnlockGuard Ticks
+
+fn is_ignored_mic_app(bid: str) -> bool {
+    bid == "com.apple.CoreSpeech"
+        || bid == "com.apple.siri"
+        || bid == "com.apple.assistantd"
+        || bid == "com.apple.corespeechd"
+}
+
+fn AppState.start_fade(mut s: AppState, target: f64, duration_ms: u64) {
+    s.fade_active = true
+    s.fade_start = s.duck_factor
+    s.fade_target = target
+    s.fade_began_ns = s.now_ns
+    s.fade_duration_ns = duration_ms * 1_000_000u64
+}
+
+fn AppState.tick_duck_poll(mut s: AppState) needs { EncoreMac } {
+    if !s.persisted.ducking.enabled {
+        if s.ducked {
+            s.ducked = false
+            s.duck_active_app_id = ""
+            s.duck_active_app_name = ""
+            s.duck_release_ns = 0u64
+            s.start_fade(1.0, 800u64)
+        }
+        return
+    }
+    let listening = read_mic_apps()
+    let trigger_id = ""
+    let trigger_name = ""
+    match s.persisted.ducking.mode {
+        .AnyApp => {
+            for bid in listening {
+                if !is_ignored_mic_app(bid.clone()) && !bid.starts_with("com.apple.WebKit") {
+                    trigger_id = bid.clone()
+                    break
+                }
+            }
+        }
+        .ChosenApps => {
+            for app in s.persisted.ducking.apps {
+                for bid in listening {
+                    if bid == app.bundle_id {
+                        trigger_id = app.bundle_id.clone()
+                        trigger_name = app.name.clone()
+                        break
+                    }
+                }
+                if trigger_id.len() > 0u64 { break }
+            }
+        }
+    }
+
+    if trigger_id.len() > 0u64 {
+        if trigger_name.len() == 0u64 {
+            let (nm, _) = read_app_info(trigger_id.clone())
+            trigger_name = nm
+        }
+        s.duck_active_app_id = trigger_id
+        s.duck_active_app_name = trigger_name
+        s.duck_release_ns = 0u64
+        if !s.ducked {
+            s.ducked = true
+            s.start_fade(s.persisted.ducking.level, 250u64)
+        }
+    } else if s.ducked && s.duck_release_ns == 0u64 {
+        s.duck_release_ns = s.now_ns + 600_000_000u64
+    }
+}
+
+fn AppState.tick_fade(mut s: AppState) needs { EncoreMac } {
+    if !s.fade_active { return }
+    let elapsed_ns = if s.now_ns > s.fade_began_ns { s.now_ns - s.fade_began_ns } else { 0u64 }
+    let t = if s.fade_duration_ns == 0u64 {
+        1.0
+    } else {
+        let r = elapsed_ns.to_f64() / s.fade_duration_ns.to_f64()
+        if r >= 1.0 { 1.0 } else { r }
+    }
+    let inv = 1.0 - t
+    let eased = 1.0 - inv * inv * inv
+    s.duck_factor = s.fade_start + (s.fade_target - s.fade_start) * eased
+    run_js_str("duck(${s.duck_factor})")
+    if t >= 1.0 {
+        s.fade_active = false
+    }
+}
+
+fn AppState.handle_system_event(mut s: AppState, ev: str) needs { EncoreMac } {
+    if ev == "screen_locked" { s.ug_locked = true }
+    else if ev == "screen_unlocked" { s.ug_locked = false }
+    else if ev == "will_sleep" { s.ug_asleep = true }
+    else if ev == "did_wake" { s.ug_asleep = false }
+    else if ev == "screens_sleep" { s.ug_screens_asleep = true }
+    else if ev == "screens_wake" { s.ug_screens_asleep = false }
+    else if ev == "session_resign" { s.ug_switched_out = true }
+    else if ev == "session_become" { s.ug_switched_out = false }
+    else { return }
+
+    if s.ug_locked || s.ug_asleep || s.ug_screens_asleep || s.ug_switched_out {
+        s.ug_release_ns = 0u64
+        if !s.ug_away {
+            s.ug_away = true
+            if !s.player.playing {
+                s.hold_pause(true)
+            }
+        }
+    } else if s.ug_away {
+        s.ug_away = false
+        if s.is_holding_pause {
+            s.ug_release_ns = s.now_ns + 6_000_000_000u64
+        }
+    }
+}
+
+// MARK: - JSON Parsing Helpers for Bridge Payloads
+
+fn parse_track(c: std.json.Cursor) -> Option<Track> {
+    let vid = c.str_or("videoId", "") ?? ""
+    if vid.len() == 0u64 { return .None }
+    let title = c.str_or("title", "") ?? ""
+    let subtitle = c.str_or("subtitle", "") ?? ""
+    let thumb = c.str_or("thumb", "") ?? ""
+    let ls_raw = c.str_or("likeStatus", "") ?? ""
+    .Some(Track {
+        video_id: vid
+        title
+        subtitle
+        thumb
+        like_status: LikeStatus.parse(ls_raw)
+    })
+}
+
+fn parse_playlist(c: std.json.Cursor) -> Option<Playlist> {
+    let id = c.str_or("id", "") ?? ""
+    if id.len() == 0u64 { return .None }
+    let title = c.str_or("title", "") ?? ""
+    let subtitle = c.str_or("subtitle", "") ?? ""
+    let thumb = c.str_or("thumb", "") ?? ""
+    .Some(Playlist { id, title, subtitle, thumb })
+}
+
+fn parse_track_state(c: std.json.Cursor, now_ns: u64) -> TrackState {
+    let ts = TrackState {
+        video_id: c.str_or("videoId", "") ?? ""
+        title: c.str_or("title", "") ?? ""
+        artist: c.str_or("artist", "") ?? ""
+        album: c.str_or("album", "") ?? ""
+        art_url: c.str_or("art", "") ?? ""
+        playing: c.bool_or("playing", false) ?? false
+        position: c.f64_or("position", 0.0) ?? 0.0
+        position_ns: now_ns
+        duration: c.f64_or("duration", 0.0) ?? 0.0
+        volume: c.f64_or("volume", 100.0) ?? 100.0
+        signed_in: c.bool_or("signedIn", false) ?? false
+    }
+    let q_opt = c.opt_field("queue") ?? Option<std.json.Cursor>.None
+    if q_opt is .Some(qc) {
+        let qcur = qc
+        loop {
+            let next_opt = qcur.next_elem() ?? Option<std.json.Cursor>.None
+            let .Some(item) = next_opt else { break }
+            let idx = item.u64_or("index", 0u64) ?? 0u64
+            let title = item.str_or("title", "") ?? ""
+            let artist = item.str_or("artist", "") ?? ""
+            let thumb = item.str_or("thumb", "") ?? ""
+            let selected = item.bool_or("selected", false) ?? false
+            ts.queue.push(QueueItem { index: idx, title, artist, thumb, selected })
+        }
+    }
+    ts
+}
+
+// MARK: - Platform Event Dispatch
+
+pub fn AppState.drain_platform_events(mut s: AppState) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    loop {
+        let ev_opt = poll_event_str()
+        let .Some(raw) = ev_opt else { break }
+        s.handle_platform_json(raw)
+    }
+}
+
+fn AppState.handle_platform_json(mut s: AppState, raw: str) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    let raw_b = std.bytes.of_str(raw)
+    let cur = std.json.Cursor.new(raw_b.view_of())
+    let kind = cur.str_or("kind", "") ?? ""
+
+    if kind == "status_toggle" {
+        if s.panel_visible { s.hide_panel() } else { s.show_panel() }
+    } else if kind == "status_option" {
+        s.user_cmd("toggle()")
+    } else if kind == "auto_hide" {
+        s.auto_hide()
+    } else if kind == "panel_right_click" {
+        let rx = (cur.f64_or("x", 180.0) ?? 180.0).to_f32()
+        let ry = (cur.f64_or("y", 48.0) ?? 48.0).to_f32()
+        if !s.expanded || ry <= PILL_HEIGHT {
+            s.open_pill_context_menu(rx, ry)
+        }
+    } else if kind == "menu" {
+        let act = cur.str_or("action", "") ?? ""
+        if act == "play_pause" { s.user_cmd("toggle()") }
+        else if act == "next" { s.user_cmd("next()") }
+        else if act == "prev" { s.user_cmd("prev()") }
+        else if act == "settings" {
+            s.hide_panel()
+            s.settings_open = true
+            if s.settings_host != 0u64 { EncoreMac.activate_settings(s.settings_host) }
+        }
+        else if act == "updates" { EncoreMac.check_updates() }
+        else if act == "web_player" { EncoreMac.show_web_player() }
+        else if act == "quit" { s.should_quit = true }
+    } else if kind == "popup_pick" {
+        let id_str = cur.str_or("id", "") ?? ""
+        let ix = std.num.parse_u64(id_str) ?? 999_999u64
+        if ix < s.popup_actions.len() {
+            let act = s.popup_actions[ix].clone()
+            s.execute_popup_action(move act)
+        }
+    } else if kind == "page_loaded" {
+        s.page_loaded = true
+    } else if kind == "player_state" {
+        let st_opt = cur.opt_field("state") ?? Option<std.json.Cursor>.None
+        if st_opt is .Some(sc) {
+            let prev_vid = s.player.video_id.clone()
+            let next = parse_track_state(sc, s.now_ns)
+            if s.is_holding_pause && next.playing {
+                run_js_str("pause()")
+            }
+            if next.video_id != prev_vid {
+                s.scrubbing = .None
+            }
+            if next.art_url.len() > 0u64 {
+                s.request_image(next.art_url.clone(), 532u32)
+            }
+            for q in next.queue {
+                if q.thumb.len() > 0u64 {
+                    s.request_image(q.thumb.clone(), 96u32)
+                }
+            }
+            s.player = move next
+            set_status_str(s.player.playing, s.player.title.clone(), s.player.artist.clone())
+            update_now_playing_state(s.player)
+
+            // Fetch like status once per song when signed in.
+            if s.player.signed_in && s.player.video_id.len() > 0u64 && s.player.video_id != s.last_video_id_liked {
+                s.last_video_id_liked = s.player.video_id.clone()
+                s.load_like_status(s.player.video_id.clone())
+            }
+            // Load library & editable playlists when signed in for this profile.
+            let key = "${s.persisted.current_profile_id}:1"
+            if s.player.signed_in && s.last_signed_in_profile != key {
+                s.last_signed_in_profile = key
+                s.load_playlists(false, false)
+                s.load_library(false)
+            }
+            if s.waiting_account_name && s.page_loaded && s.player.signed_in {
+                s.waiting_account_name = false
+                s.send_rpc(.AccountName, "return await window.__ytmbar.account()", "{}", true)
+            }
+        }
+    } else if kind == "signin_loading" {
+        s.signin_loading = cur.bool_or("loading", false) ?? false
+    } else if kind == "signin_done" {
+        s.signing_in = false
+        if s.signin_attached {
+            EncoreMac.signin_hide()
+            s.signin_attached = false
+        }
+        s.reset_account_state()
+        s.page_loaded = false
+        EncoreMac.go_home()
+        s.tab = .Library
+        s.waiting_account_name = true
+        s.waiting_account_deadline_ns = s.now_ns + 10_000_000_000u64
+    } else if kind == "remote" {
+        if s.is_holding_pause { return }
+        let cmd = cur.str_or("cmd", "") ?? ""
+        if cmd == "toggle" { s.user_cmd("toggle()") }
+        else if cmd == "play" { s.user_cmd("play()") }
+        else if cmd == "pause" { run_js_str("pause()") }
+        else if cmd == "next" { s.user_cmd("next()") }
+        else if cmd == "prev" { s.user_cmd("prev()") }
+        else if cmd == "seek" {
+            let pos = cur.f64_or("pos", 0.0) ?? 0.0
+            s.player.position = pos
+            s.player.position_ns = s.now_ns
+            run_js_str("seek(${pos})")
+        }
+    } else if kind == "system" {
+        let ev = cur.str_or("event", "") ?? ""
+        s.handle_system_event(ev)
+    } else if kind == "image_ready" {
+        let req_id = cur.u64_or("id", 0u64) ?? 0u64
+        let w = cur.u64_or("w", 0u64) ?? 0u64
+        let h = cur.u64_or("h", 0u64) ?? 0u64
+        let byte_len = cur.u64_or("len", 0u64) ?? 0u64
+        if s.img_req_url.lookup(req_id) is .Some(url) {
+            let _ = s.img_req_url.remove(req_id)
+            s.pending_uploads.push(PendingImageUpload { url, req_id, w, h, byte_len })
+        }
+    } else if kind == "rpc" {
+        let req_id = cur.u64_or("id", 0u64) ?? 0u64
+        let ok = cur.bool_or("ok", false) ?? false
+        let err_msg = cur.str_or("error", "Request failed.") ?? "Request failed."
+        let data_opt = cur.opt_field("data") ?? Option<std.json.Cursor>.None
+        s.handle_rpc_result(req_id, ok, move err_msg, data_opt)
+    } else if kind == "update_checked" {
+        let ok = cur.bool_or("ok", false) ?? false
+        let via = cur.str_or("via", "") ?? ""
+        let latest = cur.str_or("latest", "") ?? ""
+        let html_url = cur.str_or("url", "") ?? ""
+        s.last_checked_text = "Just now"
+        if !ok {
+            s.update_status = "Couldn't check for updates."
+        } else if via == "sparkle" {
+            s.update_status = "Checked via Sparkle."
+        } else if latest.len() > 0u64 {
+            let clean = if latest.starts_with("v") && latest.len() > 1u64 {
+                latest[1..latest.len()].clone()
+            } else {
+                latest.clone()
+            }
+            if clean == s.bundle.version {
+                s.update_status = "You're up to date (${s.bundle.version})."
+                s.update_url = ""
+            } else {
+                s.update_status = "Version ${latest} is available."
+                s.update_url = html_url
+            }
+        } else {
+            s.update_status = "You're up to date."
+        }
+    }
+}
+
+fn AppState.take_rpc_kind(mut s: AppState, req_id: u64) -> Option<RpcKind> {
+    let found: Option<RpcKind> = .None
+    let kept: Vec<RpcTag> = []
+    let old = std.mem.take(mut s.rpcs)
+    for tag in move old {
+        if found is .None && tag.id == req_id {
+            found = .Some(move tag.kind)
+        } else {
+            kept.push(move tag)
+        }
+    }
+    s.rpcs = move kept
+    found
+}
+
+fn AppState.handle_rpc_result(
+    mut s: AppState,
+    req_id: u64,
+    ok: bool,
+    move err_msg: str,
+    data_opt: Option<std.json.Cursor>
+) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    let .Some(kind) = s.take_rpc_kind(req_id) else { return }
+    match move kind {
+        .Library => {
+            s.library_loading = false
+            if !ok {
+                s.library_error = .Some(err_msg)
+                return
+            }
+            let list: Vec<Playlist> = []
+            if data_opt is .Some(dc) {
+                let dcur = dc
+                loop {
+                    let next_opt = dcur.next_elem() ?? Option<std.json.Cursor>.None
+                    let .Some(item) = next_opt else { break }
+                    if parse_playlist(item) is .Some(p) {
+                        if !p.is_liked_music() && p.thumb.len() > 0u64 {
+                            s.request_image(p.thumb.clone(), 128u32)
+                        }
+                        list.push(move p)
+                    }
+                }
+            }
+            s.library = move list
+            s.library_error = .None
+        }
+        .Playlist { playlist } => {
+            let still_open = match s.open_playlist {
+                .Some(cur) => cur.id == playlist.id
+                .None => false
+            }
+            if !still_open { return }
+            if !ok {
+                s.detail_error = .Some(err_msg)
+                return
+            }
+            if data_opt is .Some(dc) {
+                let header = parse_playlist(dc) ?? playlist.clone()
+                let final_title = if header.title.len() == 0u64 { playlist.title.clone() } else { header.title }
+                let final_thumb = if header.thumb.len() == 0u64 { playlist.thumb.clone() } else { header.thumb }
+                let hdr = Playlist {
+                    id: header.id
+                    title: final_title
+                    subtitle: header.subtitle
+                    thumb: final_thumb.clone()
+                }
+                if !hdr.is_liked_music() && final_thumb.len() > 0u64 {
+                    s.request_image(final_thumb, 192u32)
+                }
+                let editable = dc.bool_or("editable", false) ?? false
+                let priv_raw = dc.str_or("privacy", "") ?? ""
+                let tracks: Vec<Track> = []
+                let t_opt = dc.opt_field("tracks") ?? Option<std.json.Cursor>.None
+                if t_opt is .Some(tc) {
+                    let tcur = tc
+                    loop {
+                        let next_opt = tcur.next_elem() ?? Option<std.json.Cursor>.None
+                        let .Some(item) = next_opt else { break }
+                        if parse_track(item) is .Some(tr) {
+                            if tr.thumb.len() > 0u64 {
+                                s.request_image(tr.thumb.clone(), 96u32)
+                            }
+                            tracks.push(move tr)
+                        }
+                    }
+                }
+                s.detail = .Some(PlaylistDetail {
+                    playlist: move hdr
+                    tracks: move tracks
+                    editable
+                    privacy: PlaylistPrivacy.parse(priv_raw)
+                })
+                s.detail_error = .None
+            }
+        }
+        .Search { query, serial } => {
+            if serial != s.search_serial { return }
+            let _ = query
+            s.searching = false
+            if !ok {
+                s.search_error = .Some(err_msg)
+                return
+            }
+            let tracks: Vec<Track> = []
+            if data_opt is .Some(dc) {
+                let dcur = dc
+                loop {
+                    let next_opt = dcur.next_elem() ?? Option<std.json.Cursor>.None
+                    let .Some(item) = next_opt else { break }
+                    if parse_track(item) is .Some(tr) {
+                        if tr.thumb.len() > 0u64 {
+                            s.request_image(tr.thumb.clone(), 96u32)
+                        }
+                        tracks.push(move tr)
+                    }
+                }
+            }
+            s.search_results = move tracks
+            s.search_error = .None
+        }
+        .EditablePlaylists { reindex } => {
+            if !ok {
+                s.playlists_error = .Some(err_msg)
+                return
+            }
+            let choices: Vec<PlaylistChoice> = []
+            if data_opt is .Some(dc) {
+                let dcur = dc
+                loop {
+                    let next_opt = dcur.next_elem() ?? Option<std.json.Cursor>.None
+                    let .Some(item) = next_opt else { break }
+                    let id = item.str_or("id", "") ?? ""
+                    let title = item.str_or("title", "") ?? ""
+                    let thumb = item.str_or("thumb", "") ?? ""
+                    if id.len() > 0u64 {
+                        choices.push(PlaylistChoice { id, title, thumb })
+                    }
+                }
+            }
+            // Keep recently-created playlists that YouTube Music hasn't propagated yet.
+            for existing in s.editable_playlists {
+                if s.membership.contains_str(existing.id.clone()) {
+                    let found = false
+                    for c in choices {
+                        if c.id == existing.id { found = true }
+                    }
+                    if !found {
+                        choices.push(existing.clone())
+                    }
+                }
+            }
+            let pending_ids: Vec<str> = []
+            for c in choices {
+                if reindex || !s.membership.contains_str(c.id.clone()) {
+                    pending_ids.push(c.id.clone())
+                }
+            }
+            s.editable_playlists = move choices
+            s.playlists_error = .None
+            s.playlists_loaded = true
+            if reindex || s.indexed_ns == 0u64 {
+                s.indexed_ns = s.now_ns
+            }
+            for pid in move pending_ids {
+                let args = "{\"id\":${json_escape(pid.clone())}}"
+                s.send_rpc(.PlaylistVideoIds { playlist_id: pid }, "return await window.__ytmbar.playlistVideoIds(id)", args, true)
+            }
+        }
+        .PlaylistVideoIds { playlist_id } => {
+            if !ok { return }
+            let set: Set<str> = std.Set.new()
+            if data_opt is .Some(dc) {
+                let dcur = dc
+                loop {
+                    let next_opt = dcur.next_elem() ?? Option<std.json.Cursor>.None
+                    let .Some(item) = next_opt else { break }
+                    let vid = item.as_str() ?? ""
+                    if vid.len() > 0u64 { let _ = set.insert(vid) }
+                }
+            }
+            s.membership.insert(playlist_id, move set)
+        }
+        .LikeStatus { video_id } => {
+            if !ok { return }
+            if data_opt is .Some(dc) {
+                let raw = dc.as_str() ?? ""
+                if LikeStatus.parse(raw) is .Some(st) {
+                    if !s.known_likes.contains_str(video_id.clone()) {
+                        s.known_likes.insert(video_id, st)
+                    }
+                }
+            }
+        }
+        .Rate { video_id, old, new, in_liked_music, title } => {
+            if !ok {
+                s.known_likes.insert(video_id, old)
+                s.show_toast(err_msg, false)
+                return
+            }
+            if new == .Dislike && old != .Dislike {
+                s.show_toast("Disliked ${title}", false)
+                if video_id == s.player.video_id {
+                    s.user_cmd("next()")
+                }
+            }
+            if in_liked_music && (old == .Like || new == .Like) {
+                s.refresh_detail_if_showing("VLLM")
+            }
+        }
+        .SetInPlaylist { video_id, playlist_id, playlist_title, browse_id, include } => {
+            if !ok {
+                s.apply_membership_local(playlist_id, video_id, !include)
+                s.show_toast(err_msg, false)
+                return
+            }
+            let msg = if include { "Saved to ${playlist_title}" } else { "Removed from ${playlist_title}" }
+            s.show_toast(msg, false)
+            s.refresh_detail_if_showing(browse_id)
+            s.load_library(true)
+        }
+        .CreatePlaylist { name, seed_id, include_seed } => {
+            if !ok {
+                if s.form.clone() is .Some(f) {
+                    s.form = .Some(PlaylistForm {
+                        mode: f.mode
+                        name: f.name
+                        privacy: f.privacy
+                        include_seed: f.include_seed
+                        saving: false
+                        error: .Some(err_msg.clone())
+                    })
+                }
+                return
+            }
+            let new_id = match data_opt {
+                .Some(dc) => dc.as_str() ?? ""
+                .None => ""
+            }
+            if new_id.len() == 0u64 {
+                if s.form.clone() is .Some(f) {
+                    s.form = .Some(PlaylistForm {
+                        mode: f.mode
+                        name: f.name
+                        privacy: f.privacy
+                        include_seed: f.include_seed
+                        saving: false
+                        error: .Some("YouTube Music couldn't create the playlist.")
+                    })
+                }
+                return
+            }
+            s.form = .None
+            s.show_toast("Created ${name}", false)
+            let set: Set<str> = std.Set.new()
+            if include_seed && seed_id.len() > 0u64 {
+                let _ = set.insert(seed_id)
+            }
+            s.membership.insert(new_id.clone(), move set)
+            let exists = false
+            for c in s.editable_playlists {
+                if c.id == new_id { exists = true }
+            }
+            if !exists {
+                s.editable_playlists.push(PlaylistChoice { id: new_id.clone(), title: name.clone(), thumb: "" })
+            }
+            s.load_library(true)
+            s.load_playlists(true, false)
+            s.open_playlist_req(Playlist { id: "VL${new_id}", title: name, subtitle: "", thumb: "" })
+        }
+        .EditPlaylist { playlist, name } => {
+            if !ok {
+                if s.form.clone() is .Some(f) {
+                    s.form = .Some(PlaylistForm {
+                        mode: f.mode
+                        name: f.name
+                        privacy: f.privacy
+                        include_seed: f.include_seed
+                        saving: false
+                        error: .Some(err_msg.clone())
+                    })
+                }
+                return
+            }
+            s.form = .None
+            s.show_toast("Saved changes", false)
+            let pid = playlist.playlist_id()
+            let i: u64 = 0u64
+            while i < s.editable_playlists.len() {
+                if s.editable_playlists[i].id == pid {
+                    s.editable_playlists[i].title = name.clone()
+                }
+                i += 1u64
+            }
+            s.load_library(true)
+            let updated_pl = Playlist { id: playlist.id, title: name, subtitle: playlist.subtitle, thumb: playlist.thumb }
+            s.open_playlist_req(updated_pl)
+        }
+        .DeletePlaylist { playlist } => {
+            if !ok {
+                s.show_toast(err_msg, false)
+                return
+            }
+            if s.open_playlist is .Some(cur) {
+                if cur.id == playlist.id {
+                    s.open_playlist = .None
+                    s.detail = .None
+                }
+            }
+            let kept_lib: Vec<Playlist> = []
+            for p in s.library {
+                if p.id != playlist.id { kept_lib.push(p.clone()) }
+            }
+            s.library = move kept_lib
+            let pid = playlist.playlist_id()
+            let _ = s.membership.remove(pid.clone())
+            let kept_ed: Vec<PlaylistChoice> = []
+            for c in s.editable_playlists {
+                if c.id != pid { kept_ed.push(c.clone()) }
+            }
+            s.editable_playlists = move kept_ed
+            s.show_toast("Deleted ${playlist.title}", false)
+            s.load_library(true)
+        }
+        .CommitRemoval { pending } => {
+            if !ok {
+                s.show_toast("Couldn't remove ${pending.track.title}: ${err_msg}", false)
+                s.refresh_detail_if_showing(pending.playlist.id.clone())
+            }
+        }
+        .AccountName => {
+            if !ok { return }
+            let name = match data_opt {
+                .Some(dc) => dc.as_str() ?? ""
+                .None => ""
+            }
+            if name.len() > 0u64 {
+                let i: u64 = 0u64
+                while i < s.persisted.profiles.len() {
+                    if s.persisted.profiles[i].id == s.persisted.current_profile_id {
+                        s.persisted.profiles[i].name = name.clone()
+                    }
+                    i += 1u64
+                }
+                save_persisted_state(s.persisted)
+            }
+        }
+    }
+}
+
+fn AppState.execute_popup_action(mut s: AppState, move act: PopupAction) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    match move act {
+        .PlayTrack { track, playlist } => {
+            match playlist {
+                .Some(p) => {
+                    if s.is_holding_pause { s.hold_pause(false) }
+                    let args = "{\"id\":${json_escape(p.id)},\"videoId\":${json_escape(track.video_id)}}"
+                    call_bridge_str("playPlaylist(id, videoId)", args)
+                    s.tab = .NowPlaying
+                }
+                .None => {
+                    if s.is_holding_pause { s.hold_pause(false) }
+                    let args = "{\"videoId\":${json_escape(track.video_id)}}"
+                    call_bridge_str("playVideo(videoId)", args)
+                    s.tab = .NowPlaying
+                }
+            }
+        }
+        .Rate { track, status, playlist } => {
+            s.rate_track(track, status, playlist)
+        }
+        .ToggleSave { track, choice, include } => {
+            s.set_saved_in_playlist(track, choice, include)
+        }
+        .StartNewPlaylist { seed } => {
+            s.start_new_playlist(seed)
+        }
+        .RemoveTrack { track, playlist } => {
+            s.schedule_remove_track(track, playlist)
+        }
+        .SignIn => {
+            s.expanded = true
+            s.signing_in = true
+        }
+        .ReloadPlaylists => {
+            s.load_playlists(true, false)
+        }
+        .SelectProfile { id } => {
+            s.select_profile(id)
+        }
+        .AddAccount => {
+            s.add_account()
+        }
+        .PrevTrack => s.user_cmd("prev()")
+        .NextTrack => s.user_cmd("next()")
+        .OpenSettings => {
+            s.hide_panel()
+            s.settings_open = true
+            if s.settings_host != 0u64 { EncoreMac.activate_settings(s.settings_host) }
+        }
+        .QuitApp => s.should_quit = true
+        .EditPlaylist => s.start_edit_playlist()
+        .RequestDeletePlaylist => s.confirming_delete = true
+    }
+}
+
+// MARK: - User Actions & Timers
+
+fn AppState.start_new_playlist(mut s: AppState, seed: Option<Track>) {
+    if !s.player.signed_in {
+        s.expanded = true
+        s.signing_in = true
+        return
+    }
+    s.form = .Some(PlaylistForm {
+        mode: .Create { seed: seed.clone() }
+        name: ""
+        privacy: .Private
+        include_seed: true
+    })
+    s.open_playlist = .None
+    s.expanded = true
+    s.tab = .Library
+}
+
+fn AppState.start_edit_playlist(mut s: AppState) {
+    if s.detail is .Some(det) {
+        s.form = .Some(PlaylistForm {
+            mode: .Edit { playlist: det.playlist.clone() }
+            name: det.playlist.title.clone()
+            privacy: det.privacy ?? .Private
+            include_seed: false
+        })
+        s.expanded = true
+        s.tab = .Library
+    }
+}
+
+fn AppState.schedule_remove_track(mut s: AppState, track: Track, playlist: Playlist) needs { EncoreMac } {
+    if s.pending_removal.clone() is .Some(prev) {
+        s.commit_removal(prev)
+    }
+    let id = s.next_toast_id
+    s.next_toast_id += 1u64
+    let title = track.title.clone()
+    s.pending_removal = .Some(PendingRemoval {
+        id
+        track: track.clone()
+        playlist: playlist.clone()
+        commit_ns: s.now_ns + 4_000_000_000u64
+    })
+    s.show_toast("Removed ${title}", true)
+}
+
+fn AppState.select_profile(mut s: AppState, id: str) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    if id == s.persisted.current_profile_id { return }
+    s.signing_in = false
+    s.persisted.current_profile_id = id.clone()
+    save_persisted_state(s.persisted)
+    s.page_loaded = false
+    s.player = TrackState {}
+    s.reset_account_state()
+    load_profile_str(id)
+}
+
+fn AppState.add_account(mut s: AppState) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    let id = gen_uuid_str()
+    s.persisted.profiles.push(Profile { id: id.clone(), name: "New Account" })
+    s.persisted.current_profile_id = id.clone()
+    save_persisted_state(s.persisted)
+    s.page_loaded = false
+    s.player = TrackState {}
+    s.reset_account_state()
+    load_profile_str(id)
+    s.tab = .Library
+    s.expanded = true
+    s.signing_in = true
+    s.show_panel()
+}
+
+fn AppState.remove_current_profile(mut s: AppState) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    if s.persisted.profiles.len() <= 1u64 { return }
+    let removed_id = s.persisted.current_profile_id.clone()
+    let kept: Vec<Profile> = []
+    for p in s.persisted.profiles {
+        if p.id != removed_id { kept.push(p.clone()) }
+    }
+    s.persisted.profiles = move kept
+    s.persisted.current_profile_id = s.persisted.profiles[0u64].id.clone()
+    save_persisted_state(s.persisted)
+    s.page_loaded = false
+    s.player = TrackState {}
+    s.reset_account_state()
+    load_profile_str(s.persisted.current_profile_id.clone())
+    remove_profile_store_str(removed_id)
+}
+
+fn AppState.submit_form(mut s: AppState) needs { EncoreMac } {
+    let draft_opt = s.form.clone()
+    let .Some(draft) = draft_opt else { return }
+    if draft.saving { return }
+    let trimmed = draft.name.trim()
+    if trimmed.len() == 0u64 { return }
+
+    let saving_form = PlaylistForm {
+        mode: draft.mode.clone()
+        name: draft.name.clone()
+        privacy: draft.privacy
+        include_seed: draft.include_seed
+        saving: true
+        error: .None
+    }
+    s.form = .Some(move saving_form)
+
+    match draft.mode {
+        .Create { seed } => {
+            let seed_id = match seed {
+                .Some(tr) => if draft.include_seed { tr.video_id.clone() } else { "" }
+                .None => ""
+            }
+            let vids_json = if seed_id.len() > 0u64 { "[${json_escape(seed_id.clone())}]" } else { "[]" }
+            let args = "{\"title\":${json_escape(trimmed.clone())},\"privacy\":${json_escape(draft.privacy.raw())},\"videoIds\":${vids_json}}"
+            s.send_rpc(
+                .CreatePlaylist { name: trimmed, seed_id, include_seed: draft.include_seed }
+                "return await window.__ytmbar.createPlaylist(title, privacy, videoIds)"
+                args
+                false
+            )
+        }
+        .Edit { playlist } => {
+            let pid = playlist.playlist_id()
+            let args = "{\"playlistId\":${json_escape(pid)},\"title\":${json_escape(trimmed.clone())},\"privacy\":${json_escape(draft.privacy.raw())}}"
+            s.send_rpc(
+                .EditPlaylist { playlist: playlist.clone(), name: trimmed }
+                "return await window.__ytmbar.editPlaylist(playlistId, title, privacy)"
+                args
+                true
+            )
+        }
+    }
+}
+
+pub fn AppState.update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { EncoreMac, std.sys.Env, std.sys.Fs } {
+    s.now_ns = std.perf.now_ns()
+    match move msg {
+        .Noop => {}
+        .PlatformEvent => {
+            s.drain_platform_events()
+        }
+        .TickClock => {
+            // Check pending undo removal commit
+            if s.pending_removal.clone() is .Some(rem) {
+                if s.now_ns >= rem.commit_ns {
+                    s.commit_removal(rem)
+                }
+            }
+            // Check toast expiry
+            if s.toast is .Some(t) {
+                if s.now_ns >= t.expires_ns {
+                    s.toast = .None
+                }
+            }
+            // Check unlock guard grace expiry
+            if s.ug_release_ns > 0u64 && s.now_ns >= s.ug_release_ns {
+                s.ug_release_ns = 0u64
+                s.hold_pause(false)
+            }
+            // Check duck release hold expiry
+            if s.duck_release_ns > 0u64 && s.now_ns >= s.duck_release_ns {
+                s.duck_release_ns = 0u64
+                s.ducked = false
+                s.duck_active_app_id = ""
+                s.duck_active_app_name = ""
+                s.start_fade(1.0, 800u64)
+            }
+            // Check debounced search fire
+            if s.search_debounce_ns > 0u64 && s.now_ns >= s.search_debounce_ns {
+                s.search_debounce_ns = 0u64
+                let q = s.search_query.trim()
+                if q.len() > 0u64 {
+                    s.searching = true
+                    s.search_serial += 1u64
+                    let serial = s.search_serial
+                    let args = "{\"query\":${json_escape(q.clone())}}"
+                    s.send_rpc(.Search { query: q, serial }, "return await window.__ytmbar.search(query)", args, true)
+                }
+            }
+            // Account name timeout after sign-in
+            if s.waiting_account_name && s.now_ns >= s.waiting_account_deadline_ns {
+                s.waiting_account_name = false
+            }
+        }
+        .TickDuckPoll => {
+            s.tick_duck_poll()
+        }
+        .TickFade => {
+            s.tick_fade()
+        }
+
+        .ExpandToTab { tab } => {
+            s.tab = tab
+            s.expanded = true
+            s.showing_volume = false
+            if tab == .Library && s.player.signed_in {
+                s.load_library(false)
+                if s.indexed_ns > 0u64 && s.now_ns > s.indexed_ns + 600_000_000_000u64 {
+                    s.load_playlists(false, true)
+                }
+            }
+        }
+        .SelectTab { tab } => {
+            s.tab = tab
+            s.showing_volume = false
+            if tab == .Library && s.player.signed_in {
+                s.load_library(false)
+                if s.indexed_ns > 0u64 && s.now_ns > s.indexed_ns + 600_000_000_000u64 {
+                    s.load_playlists(false, true)
+                }
+            }
+        }
+        .CollapsePanel => {
+            s.expanded = false
+            s.showing_volume = false
+            s.signing_in = false
+        }
+        .EscapePressed => {
+            if s.signing_in {
+                s.signing_in = false
+            } else if s.expanded {
+                s.expanded = false
+                s.showing_volume = false
+            } else {
+                s.hide_panel()
+            }
+        }
+        .ToggleVolumeBar => {
+            s.showing_volume = !s.showing_volume
+        }
+        .CloseSettings => {
+            s.settings_open = false
+        }
+
+        .PlayPause => s.user_cmd("toggle()")
+        .NextTrack => s.user_cmd("next()")
+        .PrevTrack => s.user_cmd("prev()")
+        .SeekPreview { seconds } => {
+            s.scrubbing = .Some(seconds)
+        }
+        .SeekCommit { seconds } => {
+            s.scrubbing = .None
+            s.player.position = seconds
+            s.player.position_ns = s.now_ns
+            run_js_str("seek(${seconds})")
+        }
+        .SetVolume { volume } => {
+            let clamped = if volume < 0.0 { 0.0 } else if volume > 100.0 { 100.0 } else { volume }
+            s.player.volume = clamped
+            let iv = (clamped + 0.5).to_u64()
+            run_js_str("setVolume(${iv})")
+        }
+        .PlayQueueItem { index } => {
+            s.user_cmd("playQueueItem(${index})")
+        }
+        .PlayTrack { track } => {
+            if s.is_holding_pause { s.hold_pause(false) }
+            let args = "{\"videoId\":${json_escape(track.video_id)}}"
+            call_bridge_str("playVideo(videoId)", args)
+            s.tab = .NowPlaying
+        }
+        .PlayPlaylist { playlist, start_track } => {
+            if s.is_holding_pause { s.hold_pause(false) }
+            let vid_json = match start_track {
+                .Some(tr) => json_escape(tr.video_id)
+                .None => "null"
+            }
+            let args = "{\"id\":${json_escape(playlist.id)},\"videoId\":${vid_json}}"
+            call_bridge_str("playPlaylist(id, videoId)", args)
+            s.tab = .NowPlaying
+        }
+
+        .LikeCurrent => {
+            if s.player.signed_in {
+                if s.current_track() is .Some(tr) {
+                    s.rate_track(tr, .Like, .None)
+                }
+            }
+        }
+        .DislikeCurrent => {
+            if s.player.signed_in {
+                if s.current_track() is .Some(tr) {
+                    s.rate_track(tr, .Dislike, .None)
+                }
+            }
+        }
+        .RateTrack { track, status, playlist } => {
+            s.rate_track(track, status, playlist)
+        }
+        .OpenSaveMenu { track, anchor_x, anchor_y, include_rating } => {
+            s.open_save_menu(track, anchor_x, anchor_y, include_rating)
+        }
+        .OpenTrackMenu { track, playlist, removable, anchor_x, anchor_y } => {
+            s.open_track_menu(track, playlist, removable, anchor_x, anchor_y)
+        }
+        .OpenAccountMenu { anchor_x, anchor_y } => {
+            s.open_account_menu(anchor_x, anchor_y)
+        }
+        .OpenPlaylistMenu { anchor_x, anchor_y } => {
+            s.open_playlist_menu(anchor_x, anchor_y)
+        }
+
+        .SetSearchQuery { query } => {
+            s.search_query = query.clone()
+            let trimmed = query.trim()
+            if trimmed.len() == 0u64 {
+                s.search_results = []
+                s.search_error = .None
+                s.searching = false
+                s.search_debounce_ns = 0u64
+                s.search_serial += 1u64
+            } else {
+                s.search_debounce_ns = s.now_ns + 300_000_000u64
+            }
+        }
+        .ClearSearch => {
+            s.search_query = ""
+            s.search_results = []
+            s.search_error = .None
+            s.searching = false
+            s.search_debounce_ns = 0u64
+            s.search_serial += 1u64
+        }
+        .ReloadLibrary => {
+            s.load_library(true)
+        }
+        .OpenPlaylist { playlist } => {
+            s.open_playlist_req(playlist)
+        }
+        .NavBack => {
+            if s.form is .Some(_) {
+                s.form = .None
+            } else {
+                s.open_playlist = .None
+                s.detail = .None
+                s.confirming_delete = false
+            }
+        }
+        .RequestDeletePlaylist => { s.confirming_delete = true }
+        .CancelDeletePlaylist => { s.confirming_delete = false }
+        .ConfirmDeletePlaylist => {
+            s.confirming_delete = false
+            if s.detail is .Some(det) {
+                let pl = det.playlist.clone()
+                let pid = pl.playlist_id()
+                let args = "{\"playlistId\":${json_escape(pid)}}"
+                s.send_rpc(.DeletePlaylist { playlist: pl }, "return await window.__ytmbar.deletePlaylist(playlistId)", args, true)
+            }
+        }
+        .RemoveTrack { track, playlist } => {
+            s.schedule_remove_track(track, playlist)
+        }
+        .UndoRemoval => {
+            s.pending_removal = .None
+            s.toast = .None
+        }
+
+        .StartNewPlaylist { seed } => {
+            s.start_new_playlist(seed)
+        }
+        .StartEditPlaylist => {
+            s.start_edit_playlist()
+        }
+        .FormSetName { name } => {
+            if s.form.clone() is .Some(f) {
+                s.form = .Some(PlaylistForm {
+                    mode: f.mode
+                    name
+                    privacy: f.privacy
+                    include_seed: f.include_seed
+                    saving: f.saving
+                    error: f.error
+                })
+            }
+        }
+        .FormSetPrivacy { privacy } => {
+            if s.form.clone() is .Some(f) {
+                s.form = .Some(PlaylistForm {
+                    mode: f.mode
+                    name: f.name
+                    privacy
+                    include_seed: f.include_seed
+                    saving: f.saving
+                    error: f.error
+                })
+            }
+        }
+        .FormToggleSeed => {
+            if s.form.clone() is .Some(f) {
+                s.form = .Some(PlaylistForm {
+                    mode: f.mode
+                    name: f.name
+                    privacy: f.privacy
+                    include_seed: !f.include_seed
+                    saving: f.saving
+                    error: f.error
+                })
+            }
+        }
+        .FormCancel => { s.form = .None }
+        .FormSubmit => { s.submit_form() }
+
+        .StartSignIn => {
+            s.expanded = true
+            s.signing_in = true
+        }
+        .CancelSignIn => {
+            s.signing_in = false
+        }
+        .SelectProfile { id } => {
+            s.select_profile(id)
+        }
+        .AddAccount => {
+            s.add_account()
+        }
+        .RemoveCurrentProfile => {
+            s.remove_current_profile()
+        }
+
+        .SelectSettingsTab { tab } => { s.settings_tab = tab }
+        .ToggleDucking => {
+            s.persisted.ducking.enabled = !s.persisted.ducking.enabled
+            save_persisted_state(s.persisted)
+        }
+        .SetDuckLevel { level } => {
+            let c = if level < 0.05 { 0.05 } else if level > 0.6 { 0.6 } else { level }
+            s.persisted.ducking.level = c
+            save_persisted_state(s.persisted)
+        }
+        .SetDuckMode { mode } => {
+            s.persisted.ducking.mode = mode
+            save_persisted_state(s.persisted)
+        }
+        .PickTriggerApp => {
+            if pick_trigger_app() is .Some(app) {
+                let exists = false
+                for a in s.persisted.ducking.apps {
+                    if a.bundle_id == app.bundle_id { exists = true }
+                }
+                if !exists {
+                    s.persisted.ducking.apps.push(move app)
+                    save_persisted_state(s.persisted)
+                }
+            }
+        }
+        .RemoveTriggerApp { bundle_id } => {
+            let kept: Vec<TriggerApp> = []
+            for a in s.persisted.ducking.apps {
+                if a.bundle_id != bundle_id { kept.push(a.clone()) }
+            }
+            s.persisted.ducking.apps = move kept
+            save_persisted_state(s.persisted)
+        }
+        .ToggleAutoCheck => {
+            s.persisted.checks_automatically = !s.persisted.checks_automatically
+            save_persisted_state(s.persisted)
+        }
+        .ToggleAutoInstall => {
+            s.persisted.installs_automatically = !s.persisted.installs_automatically
+            save_persisted_state(s.persisted)
+        }
+        .CheckUpdates => {
+            s.update_status = "Checking…"
+            EncoreMac.check_updates()
+        }
+        .OpenUrl { url } => {
+            open_url_str(url)
+        }
+        .OpenFeedback { bug } => {
+            let env = "Encore ${s.bundle.version} (${s.bundle.build}), macOS ${s.bundle.os}"
+            let body = if bug {
+                "**What happened?**\n\n\n**What did you expect?**\n\n\n**Steps to reproduce**\n1. \n\n---\n${env}"
+            } else {
+                "**What would you like Encore to do?**\n\n\n**Why?**\n\n\n---\n${env}"
+            }
+            let lbl = if bug { "bug" } else { "enhancement" }
+            let url = "https://github.com/decocereus/encore/issues/new?labels=${lbl}&body=${url_encode_query(body)}"
+            open_url_str(url)
+        }
+    }
+
+    if s.should_quit {
+        cmds.quit()
+    }
+}

@@ -1,0 +1,131 @@
+namespace encore
+
+fn flush_pending_images(
+    mut r: ui.app.Runner<WinId, Msg>,
+    mut s: AppState
+) needs { ui.WindowHost, EncoreMac } {
+    if s.pending_uploads.len() == 0u64 || s.panel_host == 0u64 {
+        return
+    }
+    let batch = std.mem.take(mut s.pending_uploads)
+    let uploaded: Vec<(str, ui.ImageId)> = []
+    let evicted: Vec<str> = []
+
+    // Evict oldest images if we approach the 256-slot Metal image cap.
+    while s.img_lru.len() + batch.len() > 128u64 && s.img_lru.len() > 0u64 {
+        let old_url = std.Vec.take(mut s.img_lru, 0u64) ?? ""
+        if old_url.len() > 0u64 {
+            evicted.push(old_url)
+        }
+    }
+
+    let _ = r.with_window(.Panel) { mut w =>
+        for old_url in evicted {
+            if s.img_ids.lookup_str(old_url.clone()) is .Some(old_id) {
+                w.release_image(old_id)
+                let _ = s.img_ids.remove(old_url.clone())
+                let _ = s.img_requested.remove(old_url)
+            }
+        }
+        for item in batch {
+            let rgba = take_image_rgba(item.req_id, item.byte_len)
+            if rgba.len() >= item.w * item.h * 4u64 && item.w > 0u64 && item.h > 0u64 {
+                let id = w.upload_image(rgba.view_of(), item.w, item.h)
+                uploaded.push((item.url.clone(), id))
+            }
+        }
+    }
+
+    for (url, id) in uploaded {
+        s.img_ids.insert(url.clone(), id)
+        s.img_lru.push(url.clone())
+    }
+    if uploaded.len() > 0u64 {
+        r.invalidate(.Panel)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
+    provide { ui.WindowHost, EncoreMac } {
+        let wake_fd = EncoreMac.init()
+        defer EncoreMac.shutdown()
+
+        let state = AppState.init()
+        let runner = ui.app.Runner.open<WinId, Msg>()
+        defer runner.close()
+        runner.set_quit_policy(.Explicit)
+        runner.set_idle_wait_ms(250u64)
+
+        while runner.next(
+            mut state
+            { s, mut sh =>
+                let panel_h = s.panel_height()
+                sh.window_with(
+                    .Panel
+                    "Encore"
+                    ui.app.WindowSpec {
+                        kind: .FloatingPanel {
+                            size: ui.app.Size { w: PANEL_WIDTH, h: panel_h }
+                            focus: .NonActivating
+                            close: .Hide
+                            visible: s.panel_visible
+                        }
+                        theme: .Dark
+                        capacity: 1024u64
+                    }
+                )
+                if s.settings_open {
+                    sh.window_with(
+                        .Settings
+                        "Encore Settings"
+                        ui.app.WindowSpec {
+                            kind: .Standard {
+                                initial_size: ui.app.Size { w: SETTINGS_WIDTH, h: SETTINGS_HEIGHT }
+                                min: .Some(ui.app.Size { w: SETTINGS_WIDTH, h: 420.0 })
+                                close: .Ask
+                                visible: true
+                            }
+                            theme: .Dark
+                            capacity: 512u64
+                        }
+                    )
+                    sh.on_close(.CloseSettings)
+                }
+                if wake_fd >= 0i32 {
+                    sh.fd(wake_fd, .PlatformEvent)
+                }
+                sh.every("clock", std.time.millis(250i64), .TickClock)
+                sh.every("duck", std.time.millis(250i64), .TickDuckPoll)
+                if s.fade_active {
+                    sh.every("fade", std.time.millis(33i64), .TickFade)
+                }
+            }
+            { win_id, s, mut v =>
+                match win_id {
+                    .Panel => draw_panel(s, mut v)
+                    .Settings => draw_settings(s, mut v)
+                }
+            }
+            { mut s, move msg, mut cmds =>
+                s.update(move msg, mut cmds)
+            }
+        ) {
+            state.panel_host = runner.window_handle(.Panel)
+            state.settings_host = runner.window_handle(.Settings)
+
+            if state.panel_host != 0u64 && !state.panel_glass_set {
+                let _ = ui.WindowHost.set_dock_icon_visible(state.panel_host, 0u64)
+                let _ = ui.WindowHost.set_window_level(state.panel_host, 2u64)
+                let _ = runner.with_window(.Panel) { mut w =>
+                    let _ = w.set_glass(ui.GlassKnobs.glass(.Regular, PANEL_RADIUS))
+                }
+                state.panel_glass_set = true
+            }
+
+            state.sync_native_panel()
+            flush_pending_images(mut runner, mut state)
+        }
+
+        0u8
+    }
+}

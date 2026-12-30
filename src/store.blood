@@ -1,0 +1,153 @@
+namespace encore
+
+fn state_dir_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    "${home}/Library/Application Support/Encore"
+}
+
+fn state_file_path() -> str needs { std.sys.Env } {
+    "${state_dir_path()}/state.json"
+}
+
+pub fn default_trigger_apps() -> Vec<TriggerApp> {
+    [TriggerApp { bundle_id: "anomaly.hex", name: "Hex", path: "" }]
+}
+
+pub fn load_persisted_state() -> PersistedState needs { std.sys.Env, std.sys.Fs, EncoreMac } {
+    let path = state_file_path()
+    let raw = std.sys.Fs.read_text(path) ?? ""
+    let st = PersistedState {
+        ducking: DuckingConfig { apps: default_trigger_apps() }
+    }
+    if raw.len() > 0u64 {
+        let raw_b = std.bytes.of_str(raw)
+        let cur = std.json.Cursor.new(raw_b.view_of())
+        st.current_profile_id = cur.str_or("currentProfileId", "") ?? ""
+        st.checks_automatically = cur.bool_or("checksAutomatically", true) ?? true
+        st.installs_automatically = cur.bool_or("installsAutomatically", true) ?? true
+
+        let profs: Vec<Profile> = []
+        let prof_cur_opt = cur.opt_field("profiles") ?? Option<std.json.Cursor>.None
+        if prof_cur_opt is .Some(pc) {
+            let pcur = pc
+            loop {
+                let next_opt = pcur.next_elem() ?? Option<std.json.Cursor>.None
+                let .Some(item) = next_opt else { break }
+                let id = item.str_or("id", "") ?? ""
+                let name = item.str_or("name", "Account") ?? "Account"
+                if id.len() > 0u64 {
+                    profs.push(Profile { id, name })
+                }
+            }
+        }
+        st.profiles = move profs
+
+        let duck_opt = cur.opt_field("ducking") ?? Option<std.json.Cursor>.None
+        if duck_opt is .Some(dc) {
+            st.ducking.enabled = dc.bool_or("enabled", true) ?? true
+            let lvl = dc.f64_or("level", 0.15) ?? 0.15
+            st.ducking.level = if lvl < 0.05 { 0.05 } else if lvl > 0.6 { 0.6 } else { lvl }
+            let mode_s = dc.str_or("mode", "chosenApps") ?? "chosenApps"
+            st.ducking.mode = DuckingMode.parse(mode_s)
+
+            let apps_opt = dc.opt_field("apps") ?? Option<std.json.Cursor>.None
+            if apps_opt is .Some(ac) {
+                let apps: Vec<TriggerApp> = []
+                let acur = ac
+                loop {
+                    let next_opt = acur.next_elem() ?? Option<std.json.Cursor>.None
+                    let .Some(item) = next_opt else { break }
+                    let bid = item.str_or("bundleID", "") ?? ""
+                    let name = item.str_or("name", "") ?? ""
+                    let apath = item.str_or("path", "") ?? ""
+                    if bid.len() > 0u64 {
+                        apps.push(TriggerApp { bundle_id: bid, name, path: apath })
+                    }
+                }
+                st.ducking.apps = move apps
+            }
+        }
+    }
+
+    if st.profiles.len() == 0u64 {
+        let id = gen_uuid_str()
+        st.profiles.push(Profile { id: id.clone(), name: "Default" })
+        st.current_profile_id = id
+    } else {
+        let found = false
+        for p in st.profiles {
+            if p.id == st.current_profile_id {
+                found = true
+            }
+        }
+        if !found {
+            st.current_profile_id = st.profiles[0u64].id.clone()
+        }
+    }
+
+    // Resolve installed app paths for trigger apps so icons display cleanly in Settings.
+    let i: u64 = 0u64
+    while i < st.ducking.apps.len() {
+        if st.ducking.apps[i].path.len() == 0u64 {
+            let (nm, pth) = read_app_info(st.ducking.apps[i].bundle_id.clone())
+            if pth.len() > 0u64 {
+                st.ducking.apps[i].path = pth
+            }
+            if st.ducking.apps[i].name.len() == 0u64 && nm.len() > 0u64 {
+                st.ducking.apps[i].name = nm
+            }
+        }
+        i += 1u64
+    }
+
+    save_persisted_state(st)
+    st
+}
+
+pub fn save_persisted_state(st: PersistedState) needs { std.sys.Env, std.sys.Fs } {
+    let dir = state_dir_path()
+    let _ = try std.sys.Fs.make_dir_all(dir)
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"currentProfileId\":")
+    b.push_str(json_escape(st.current_profile_id.clone()))
+    b.push_str(",\"checksAutomatically\":")
+    b.push_str(if st.checks_automatically { "true" } else { "false" })
+    b.push_str(",\"installsAutomatically\":")
+    b.push_str(if st.installs_automatically { "true" } else { "false" })
+
+    b.push_str(",\"profiles\":[")
+    let i: u64 = 0u64
+    while i < st.profiles.len() {
+        if i > 0u64 { b.push_byte(44u8) }
+        b.push_str("{\"id\":")
+        b.push_str(json_escape(st.profiles[i].id.clone()))
+        b.push_str(",\"name\":")
+        b.push_str(json_escape(st.profiles[i].name.clone()))
+        b.push_byte(125u8)
+        i += 1u64
+    }
+
+    b.push_str("],\"ducking\":{\"enabled\":")
+    b.push_str(if st.ducking.enabled { "true" } else { "false" })
+    b.push_str(",\"level\":")
+    b.push_str("${st.ducking.level}")
+    b.push_str(",\"mode\":")
+    b.push_str(json_escape(st.ducking.mode.raw()))
+    b.push_str(",\"apps\":[")
+    let j: u64 = 0u64
+    while j < st.ducking.apps.len() {
+        if j > 0u64 { b.push_byte(44u8) }
+        b.push_str("{\"bundleID\":")
+        b.push_str(json_escape(st.ducking.apps[j].bundle_id.clone()))
+        b.push_str(",\"name\":")
+        b.push_str(json_escape(st.ducking.apps[j].name.clone()))
+        b.push_str(",\"path\":")
+        b.push_str(json_escape(st.ducking.apps[j].path.clone()))
+        b.push_byte(125u8)
+        j += 1u64
+    }
+    b.push_str("]}}")
+
+    let _ = try std.sys.Fs.write(state_file_path(), b.into_vec())
+}

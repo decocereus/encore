@@ -1,0 +1,392 @@
+namespace encore
+
+pub const PANEL_WIDTH: f32 = 360.0
+pub const PILL_HEIGHT: f32 = 96.0
+pub const DRAWER_HEIGHT: f32 = 620.0
+pub const PANEL_RADIUS: f32 = 22.0
+pub const SETTINGS_WIDTH: f32 = 460.0
+pub const SETTINGS_HEIGHT: f32 = 540.0
+
+@derive(Copy, Eq, Show)
+pub enum WinId {
+    Panel
+    Settings
+}
+
+@derive(Copy, Eq, Show)
+pub enum DrawerTab {
+    NowPlaying
+    UpNext
+    Library
+}
+
+pub fn DrawerTab.title(t: DrawerTab) -> str {
+    match t {
+        .NowPlaying => "Now Playing"
+        .UpNext => "Up Next"
+        .Library => "Library"
+    }
+}
+
+pub fn DrawerTab.index(t: DrawerTab) -> u64 {
+    match t {
+        .NowPlaying => 0u64
+        .UpNext => 1u64
+        .Library => 2u64
+    }
+}
+
+pub fn DrawerTab.from_index(ix: u64) -> DrawerTab {
+    match ix {
+        0u64 => .NowPlaying
+        1u64 => .UpNext
+        _ => .Library
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SettingsTab {
+    General
+    About
+}
+
+@derive(Copy, Eq, Show)
+pub enum LikeStatus {
+    Like
+    Dislike
+    Indifferent
+}
+
+pub fn LikeStatus.raw(s: LikeStatus) -> str {
+    match s {
+        .Like => "LIKE"
+        .Dislike => "DISLIKE"
+        .Indifferent => "INDIFFERENT"
+    }
+}
+
+pub fn LikeStatus.parse(raw: str) -> Option<LikeStatus> {
+    if raw == "LIKE" {
+        .Some(.Like)
+    } else if raw == "DISLIKE" {
+        .Some(.Dislike)
+    } else if raw == "INDIFFERENT" {
+        .Some(.Indifferent)
+    } else {
+        .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlaylistPrivacy {
+    Private
+    Unlisted
+    Public
+}
+
+pub fn PlaylistPrivacy.raw(p: PlaylistPrivacy) -> str {
+    match p {
+        .Private => "PRIVATE"
+        .Unlisted => "UNLISTED"
+        .Public => "PUBLIC"
+    }
+}
+
+pub fn PlaylistPrivacy.title(p: PlaylistPrivacy) -> str {
+    match p {
+        .Private => "Private"
+        .Unlisted => "Unlisted"
+        .Public => "Public"
+    }
+}
+
+pub fn PlaylistPrivacy.index(p: PlaylistPrivacy) -> u64 {
+    match p {
+        .Private => 0u64
+        .Unlisted => 1u64
+        .Public => 2u64
+    }
+}
+
+pub fn PlaylistPrivacy.from_index(ix: u64) -> PlaylistPrivacy {
+    match ix {
+        0u64 => .Private
+        1u64 => .Unlisted
+        _ => .Public
+    }
+}
+
+pub fn PlaylistPrivacy.parse(raw: str) -> Option<PlaylistPrivacy> {
+    if raw == "PRIVATE" {
+        .Some(.Private)
+    } else if raw == "UNLISTED" {
+        .Some(.Unlisted)
+    } else if raw == "PUBLIC" {
+        .Some(.Public)
+    } else {
+        .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DuckingMode {
+    ChosenApps
+    AnyApp
+}
+
+pub fn DuckingMode.raw(m: DuckingMode) -> str {
+    match m {
+        .ChosenApps => "chosenApps"
+        .AnyApp => "anyApp"
+    }
+}
+
+pub fn DuckingMode.parse(raw: str) -> DuckingMode {
+    if raw == "anyApp" { .AnyApp } else { .ChosenApps }
+}
+
+@derive(Eq)
+pub struct QueueItem {
+    pub index: u64
+    pub title: str
+    pub artist: str
+    pub thumb: str
+    pub selected: bool
+}
+
+@derive(Eq)
+pub struct Track {
+    pub video_id: str
+    pub title: str
+    pub subtitle: str
+    pub thumb: str
+    pub like_status: Option<LikeStatus> = .None
+}
+
+@derive(Eq)
+pub struct Playlist {
+    pub id: str
+    pub title: str
+    pub subtitle: str
+    pub thumb: str
+}
+
+pub fn Playlist.is_liked_music(p: Playlist) -> bool {
+    p.id == "VLLM"
+}
+
+pub fn Playlist.playlist_id(p: Playlist) -> str {
+    if p.id.starts_with("VL") && p.id.len() > 2u64 {
+        p.id[2..p.id.len()].clone()
+    } else {
+        p.id.clone()
+    }
+}
+
+@derive(Eq)
+pub struct PlaylistChoice {
+    pub id: str
+    pub title: str
+    pub thumb: str
+}
+
+pub fn PlaylistChoice.browse_id(c: PlaylistChoice) -> str {
+    "VL${c.id}"
+}
+
+pub struct PlaylistDetail {
+    pub playlist: Playlist
+    pub tracks: Vec<Track> = []
+    pub editable: bool = false
+    pub privacy: Option<PlaylistPrivacy> = .None
+}
+
+pub struct TrackState {
+    pub video_id: str = ""
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    pub art_url: str = ""
+    pub playing: bool = false
+    pub position: f64 = 0.0
+    pub position_ns: u64 = 0u64
+    pub duration: f64 = 0.0
+    pub volume: f64 = 100.0
+    pub signed_in: bool = false
+    pub queue: Vec<QueueItem> = []
+}
+
+pub fn TrackState.has_track(s: TrackState) -> bool {
+    s.title.len() > 0u64
+}
+
+pub fn TrackState.position_at(s: TrackState, now_ns: u64) -> f64 {
+    if !s.playing || now_ns <= s.position_ns {
+        return s.position
+    }
+    let elapsed = (now_ns - s.position_ns).to_f64() / 1_000_000_000.0
+    let p = s.position + elapsed
+    if s.duration > 0.0 && p > s.duration { s.duration } else { p }
+}
+
+@derive(Eq)
+pub struct Profile {
+    pub id: str
+    pub name: str
+}
+
+@derive(Eq)
+pub struct TriggerApp {
+    pub bundle_id: str
+    pub name: str
+    pub path: str = ""
+}
+
+pub struct DuckingConfig {
+    pub enabled: bool = true
+    pub level: f64 = 0.15
+    pub mode: DuckingMode = .ChosenApps
+    pub apps: Vec<TriggerApp> = []
+}
+
+pub struct PersistedState {
+    pub profiles: Vec<Profile> = []
+    pub current_profile_id: str = ""
+    pub ducking: DuckingConfig = DuckingConfig {}
+    pub checks_automatically: bool = true
+    pub installs_automatically: bool = true
+}
+
+pub enum FormMode {
+    Create { pub seed: Option<Track> }
+    Edit { pub playlist: Playlist }
+}
+
+pub struct PlaylistForm {
+    pub mode: FormMode
+    pub name: str = ""
+    pub privacy: PlaylistPrivacy = .Private
+    pub include_seed: bool = true
+    pub saving: bool = false
+    pub error: Option<str> = .None
+}
+
+pub struct Toast {
+    pub id: u64
+    pub text: str
+    pub has_undo: bool = false
+    pub expires_ns: u64 = 0u64
+}
+
+pub struct PendingRemoval {
+    pub id: u64
+    pub track: Track
+    pub playlist: Playlist
+    pub commit_ns: u64 = 0u64
+}
+
+pub struct BundleInfo {
+    pub version: str = "0.4.0"
+    pub build: str = "5"
+    pub os: str = "macOS"
+    pub bundle_path: str = ""
+    pub has_sparkle: bool = false
+}
+
+pub struct RpcTag {
+    pub id: u64
+    pub kind: RpcKind
+}
+
+pub enum RpcKind {
+    Library
+    Playlist { pub playlist: Playlist }
+    Search { pub query: str, pub serial: u64 }
+    EditablePlaylists { pub reindex: bool }
+    PlaylistVideoIds { pub playlist_id: str }
+    LikeStatus { pub video_id: str }
+    Rate { pub video_id: str, pub old: LikeStatus, pub new: LikeStatus, pub in_liked_music: bool, pub title: str }
+    SetInPlaylist { pub video_id: str, pub playlist_id: str, pub playlist_title: str, pub browse_id: str, pub include: bool }
+    CreatePlaylist { pub name: str, pub seed_id: str, pub include_seed: bool }
+    EditPlaylist { pub playlist: Playlist, pub name: str }
+    DeletePlaylist { pub playlist: Playlist }
+    CommitRemoval { pub pending: PendingRemoval }
+    AccountName
+}
+
+pub enum Msg {
+    Noop
+    PlatformEvent
+    TickClock
+    TickDuckPoll
+    TickFade
+
+    // Panel visibility & navigation
+    ExpandToTab { pub tab: DrawerTab }
+    SelectTab { pub tab: DrawerTab }
+    CollapsePanel
+    EscapePressed
+    ToggleVolumeBar
+    CloseSettings
+
+    // Transport & audio
+    PlayPause
+    NextTrack
+    PrevTrack
+    SeekPreview { pub seconds: f64 }
+    SeekCommit { pub seconds: f64 }
+    SetVolume { pub volume: f64 }
+    PlayQueueItem { pub index: u64 }
+    PlayTrack { pub track: Track }
+    PlayPlaylist { pub playlist: Playlist, pub start_track: Option<Track> }
+
+    // Likes & menus
+    LikeCurrent
+    DislikeCurrent
+    RateTrack { pub track: Track, pub status: LikeStatus, pub playlist: Option<Playlist> }
+    OpenSaveMenu { pub track: Track, pub anchor_x: f32, pub anchor_y: f32, pub include_rating: bool }
+    OpenTrackMenu { pub track: Track, pub playlist: Option<Playlist>, pub removable: bool, pub anchor_x: f32, pub anchor_y: f32 }
+    OpenAccountMenu { pub anchor_x: f32, pub anchor_y: f32 }
+    OpenPlaylistMenu { pub anchor_x: f32, pub anchor_y: f32 }
+
+    // Library & search
+    SetSearchQuery { pub query: str }
+    ClearSearch
+    ReloadLibrary
+    OpenPlaylist { pub playlist: Playlist }
+    NavBack
+    RequestDeletePlaylist
+    CancelDeletePlaylist
+    ConfirmDeletePlaylist
+    RemoveTrack { pub track: Track, pub playlist: Playlist }
+    UndoRemoval
+
+    // Playlist form
+    StartNewPlaylist { pub seed: Option<Track> }
+    StartEditPlaylist
+    FormSetName { pub name: str }
+    FormSetPrivacy { pub privacy: PlaylistPrivacy }
+    FormToggleSeed
+    FormCancel
+    FormSubmit
+
+    // Accounts & Sign-in
+    StartSignIn
+    CancelSignIn
+    SelectProfile { pub id: str }
+    AddAccount
+    RemoveCurrentProfile
+
+    // Settings
+    SelectSettingsTab { pub tab: SettingsTab }
+    ToggleDucking
+    SetDuckLevel { pub level: f64 }
+    SetDuckMode { pub mode: DuckingMode }
+    PickTriggerApp
+    RemoveTriggerApp { pub bundle_id: str }
+    ToggleAutoCheck
+    ToggleAutoInstall
+    CheckUpdates
+    OpenUrl { pub url: str }
+    OpenFeedback { pub bug: bool }
+}

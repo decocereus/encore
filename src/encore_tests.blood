@@ -1,0 +1,64 @@
+namespace encore
+
+test "format_time renders minutes and padded seconds" {
+    assert format_time(0.0) == "0:00"
+    assert format_time(5.0) == "0:05"
+    assert format_time(65.0) == "1:05"
+    assert format_time(212.9) == "3:32"
+    assert format_time(-4.0) == "0:00"
+}
+
+test "save_symbol maps counts to SF Symbols" {
+    assert save_symbol(0u64) == "plus.circle"
+    assert save_symbol(1u64) == "1.circle.fill"
+    assert save_symbol(12u64) == "12.circle.fill"
+    assert save_symbol(50u64) == "50.circle.fill"
+    assert save_symbol(51u64) == "checkmark.circle.fill"
+}
+
+test "playlist id strips VL prefix" {
+    let p = Playlist { id: "VLPL123", title: "Mix", subtitle: "", thumb: "" }
+    assert p.playlist_id() == "PL123"
+    assert !p.is_liked_music()
+    let liked = Playlist { id: "VLLM", title: "Liked", subtitle: "", thumb: "" }
+    assert liked.is_liked_music()
+}
+
+test "json_escape quotes and escapes special characters" {
+    assert json_escape("hello") == "\"hello\""
+    assert json_escape("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+}
+
+test "headless panel renders compact pill and expanded drawer without error" {
+    let s = AppState {
+        panel_visible: true
+        page_loaded: true
+        player: TrackState {
+            video_id: "abc123"
+            title: "Midnight City"
+            artist: "M83"
+            album: "Hurry Up, We're Dreaming"
+            playing: true
+            position: 42.0
+            duration: 243.0
+            volume: 80.0
+            signed_in: true
+        }
+    }
+    let scene = ui.Scene.open<Msg>(1024u64, PANEL_WIDTH, PILL_HEIGHT)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_panel)
+    assert s.panel_height() == PILL_HEIGHT
+
+    s.expanded = true
+    s.tab = .NowPlaying
+    assert s.panel_height() == DRAWER_HEIGHT
+    let drawer = ui.Scene.open<Msg>(1024u64, PANEL_WIDTH, DRAWER_HEIGHT)
+    let _ = drawer.step_with(s, mut sh, ui.OutlineText {}, draw_panel)
+
+    s.tab = .Library
+    let _ = drawer.step_with(s, mut sh, ui.OutlineText {}, draw_panel)
+
+    let settings = ui.Scene.open<Msg>(512u64, SETTINGS_WIDTH, SETTINGS_HEIGHT)
+    let _ = settings.step_with(s, mut sh, ui.OutlineText {}, draw_settings)
+}

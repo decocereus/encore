@@ -1,0 +1,255 @@
+namespace encore
+
+// Encore Settings window (General + About tabs).
+
+pub fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
+    let root_st = v.style(ui.Style {
+        bg: .Some(col_settings_bg())
+        pad: ui.Insets.all(18.0)
+    })
+
+    v.col("settings_root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: root_st }) { mut v =>
+        let tab_labels: [str; 2] = ["General", "About"]
+        let active: u64 = match s.settings_tab {
+            .General => 0u64
+            .About => 1u64
+        }
+        v.row("tabs_wrap", ui.Box { w: .Fill, justify: .Center }) { mut v =>
+            ui.kit.segments(mut v, "stabs", tab_labels, active, 220.0, .Dark) { ix =>
+                if ix == 0u64 { Msg.SelectSettingsTab { tab: .General } }
+                else { Msg.SelectSettingsTab { tab: .About } }
+            }
+        }
+
+        v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            match s.settings_tab {
+                .General => draw_general_settings(s, mut v)
+                .About => draw_about_settings(s, mut v)
+            }
+        }
+    }
+}
+
+fn draw_general_settings(s: AppState, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(col_card_bg())
+        border: .Some(col_border_subtle())
+        border_w: 0.5
+        pad: ui.Insets.all(14.0)
+    })
+    let sec_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+    let body_st = v.style(ui.Style { color: .Some(col_label()), font: font_body() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let pct_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_time() })
+    let btn_st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(col_fill_control())
+        hover_bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_subheadline()
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+
+    let duck = s.persisted.ducking
+
+    v.col("gen", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+        // Dictation section
+        v.col("duck_card", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            v.text("h", "Dictation", sec_st)
+            ui.kit.switch(mut v, "duck_on", "Lower music while dictating", duck.enabled, .ToggleDucking, .Dark)
+
+            // Volume while dictating slider (5%..60%)
+            let pct = (duck.level * 100.0 + 0.5).to_u64()
+            v.row("lvl_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                v.text("lbl", "Volume while dictating", body_st)
+                v.space()
+                ui.kit.slider(
+                    mut v
+                    "duck_lvl"
+                    "Volume while dictating"
+                    duck.level.to_f32()
+                    ui.kit.SliderSpec { min: 0.05, max: 0.6, step: 0.01, width: 140.0, disabled: !duck.enabled }
+                    .Dark
+                    { val => Msg.SetDuckLevel { level: val.to_f64() } }
+                )
+                v.text("pct", "${pct}%", pct_st)
+            }
+
+            // Mode radio group
+            let mode_labels: [str; 2] = ["Apps I choose", "Any app using the microphone"]
+            let mode_ix: u64 = match duck.mode {
+                .ChosenApps => 0u64
+                .AnyApp => 1u64
+            }
+            ui.kit.radio_group(mut v, "duck_mode", mode_labels, mode_ix, .Dark) { ix =>
+                Msg.SetDuckMode { mode: if ix == 0u64 { DuckingMode.ChosenApps } else { DuckingMode.AnyApp } }
+            }
+
+            if duck.mode == .ChosenApps {
+                let i: u64 = 0u64
+                while i < duck.apps.len() {
+                    let app = duck.apps[i]
+                    v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        if app.path.len() > 0u64 {
+                            v.icon("ic", app.path.clone(), ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec {
+                                kind: .File
+                                tint: .Native { alpha: 1.0 }
+                            })
+                        } else {
+                            v.icon("ic", "app.dashed", ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec {
+                                kind: .Symbol
+                                pt_size: 16.0
+                                tint: .Color { color: col_secondary() }
+                            })
+                        }
+                        v.text("nm", app.name.clone(), body_st)
+                        v.space()
+                        v.button_styled("rm", "Remove", btn_st, .RemoveTriggerApp { bundle_id: app.bundle_id.clone() })
+                    }
+                    i += 1u64
+                }
+                v.row("add_wrap", ui.Box { w: .Fill }) { mut v =>
+                    v.button_styled("add_app", "Add App…", btn_st, .PickTriggerApp)
+                }
+            }
+
+            let footer = match s.ducked_for() {
+                .Some(app_name) => "Music is lowered for ${app_name} right now."
+                .None => "Encore watches which apps have the microphone open and lowers the music while they do."
+            }
+            v.text("foot", footer, sub_st)
+        }
+
+        // Accounts section
+        v.col("acct_card", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            v.text("h", "Accounts", sec_st)
+            let p_ix: u64 = 0u64
+            while p_ix < s.persisted.profiles.len() {
+                let prof = s.persisted.profiles[p_ix]
+                let selected = prof.id == s.persisted.current_profile_id
+                ui.kit.radio_row(
+                    mut v
+                    "p_${p_ix}"
+                    prof.name.clone()
+                    selected
+                    .SelectProfile { id: prof.id.clone() }
+                    .Dark
+                )
+                p_ix += 1u64
+            }
+            v.row("acct_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("add", "Add Account…", btn_st, .AddAccount)
+                if s.persisted.profiles.len() > 1u64 {
+                    let cur_name = s.current_profile_name()
+                    v.button_styled("rem", "Remove \"${cur_name}\"", btn_st, .RemoveCurrentProfile)
+                }
+            }
+        }
+    }
+}
+
+fn draw_about_settings(s: AppState, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(col_card_bg())
+        border: .Some(col_border_subtle())
+        border_w: 0.5
+        pad: ui.Insets.all(14.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(col_label()), font: ui.Font { size_pt: 24.0, line_height: 28.0 } })
+    let sec_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+    let body_st = v.style(ui.Style { color: .Some(col_label()), font: font_body() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let link_st = v.style(ui.Style {
+        radius: 8.0
+        hover_bg: .Some(col_fill_hover())
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let btn_st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(col_fill_control())
+        hover_bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_subheadline()
+        pad: ui.Insets.xy(12.0, 6.0)
+    })
+
+    v.col("about", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+        // Hero card
+        v.col("hero", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: card_st }) { mut v =>
+            if s.bundle.bundle_path.ends_with(".app") {
+                v.icon("app_ic", s.bundle.bundle_path.clone(), ui.Size { w: 72.0, h: 72.0 }, ui.IconSpec {
+                    kind: .File
+                    tint: .Native { alpha: 1.0 }
+                })
+            } else {
+                v.row("app_well", ui.Box {
+                    w: .Fixed { pt: 64.0 }
+                    h: .Fixed { pt: 64.0 }
+                    align: .Center
+                    justify: .Center
+                    style: v.style(ui.Style { radius: 16.0, bg: .Some(col_fill_control()) })
+                }) { mut v =>
+                    v.icon("mn", "music.note", ui.Size { w: 30.0, h: 30.0 }, ui.IconSpec {
+                        kind: .Symbol
+                        pt_size: 30.0
+                        tint: .Color { color: col_label() }
+                    })
+                }
+            }
+            v.text("name", "Encore", title_st)
+            v.text("ver", "Version ${s.bundle.version} (${s.bundle.build}) · Native Blood", sub_st)
+            v.text("tag", "YouTube Music, in your menu bar.", sub_st)
+        }
+
+        // Updates card
+        v.col("upd", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            v.text("h", "Updates", sec_st)
+            ui.kit.switch(mut v, "ac", "Automatically check for updates", s.persisted.checks_automatically, .ToggleAutoCheck, .Dark)
+            ui.kit.switch(mut v, "ai", "Download and install updates automatically", s.persisted.installs_automatically, .ToggleAutoInstall, .Dark)
+            v.row("chk_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("chk", "Check for Updates…", btn_st, .CheckUpdates)
+                v.space()
+                v.text("lc", s.last_checked_text.clone(), sub_st)
+            }
+            if s.update_status.len() > 0u64 {
+                v.row("st_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("st", s.update_status.clone(), sub_st)
+                    if s.update_url.len() > 0u64 {
+                        v.button_styled("dl", "Open Release", btn_st, .OpenUrl { url: s.update_url.clone() })
+                    }
+                }
+            }
+        }
+
+        // Feedback card
+        v.col("fb", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
+            v.text("h", "Feedback", sec_st)
+            v.row("bug", ui.Box { w: .Fill, align: .Center, style: link_st }) { mut v =>
+                v.on_click(.OpenFeedback { bug: true })
+                v.text("l", "Report a bug", body_st)
+                v.space()
+                v.text("r", "GitHub Issues ↗", sub_st)
+            }
+            v.row("feat", ui.Box { w: .Fill, align: .Center, style: link_st }) { mut v =>
+                v.on_click(.OpenFeedback { bug: false })
+                v.text("l", "Suggest a feature", body_st)
+                v.space()
+                v.text("r", "GitHub Issues ↗", sub_st)
+            }
+            v.text("note", "Opens a new GitHub issue with your Encore and macOS versions filled in. Nothing is sent until you submit it.", sub_st)
+        }
+
+        // Disclaimer card
+        v.col("disc", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+            v.text("p", "Encore is an unofficial client. It isn't affiliated with or endorsed by Google or YouTube.", sub_st)
+            v.row("src", ui.Box { w: .Fill, align: .Center, style: link_st }) { mut v =>
+                v.on_click(.OpenUrl { url: "https://github.com/decocereus/encore" })
+                v.text("l", "Source code", body_st)
+                v.space()
+                v.text("r", "GitHub ↗", sub_st)
+            }
+        }
+    }
+}

@@ -1,0 +1,20 @@
+/// Encore: native macOS menu bar player for YouTube Music, written in Blood with `pkg/ui`.
+Package {
+    name: "encore"
+    version: "0.4.0"
+    toolchain: "0.0.25"
+    entry: "encore.main"
+    src: "src"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["encore_mac_*", "blood_mac_nswindow"]
+        macos: Link {
+            c_sources: ["native/encore_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "WebKit", "CoreAudio", "MediaPlayer", "Foundation", "UniformTypeIdentifiers", "ImageIO"]
+        }
+    }
+}

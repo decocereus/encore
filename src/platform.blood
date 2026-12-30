@@ -1,0 +1,247 @@
+namespace encore
+
+extern service EncoreMac {
+    fn init() -> i32 = "encore_mac_init"
+    fn shutdown() = "encore_mac_shutdown"
+    fn poll_event(mut out: [u8]) -> u64 = "encore_mac_poll_event"
+    fn configure_panel(host: u64, w_pt: u64, h_pt: u64) = "encore_mac_configure_panel"
+    fn resize_panel(host: u64, w_pt: u64, h_pt: u64) = "encore_mac_resize_panel"
+    fn hide_panel(host: u64) = "encore_mac_hide_panel"
+    fn activate_settings(host: u64) = "encore_mac_activate_settings"
+    fn set_status(playing: u64, title: [u8], artist: [u8]) = "encore_mac_set_status"
+    fn load_profile(uuid: [u8]) = "encore_mac_load_profile"
+    fn go_home() = "encore_mac_go_home"
+    fn run_js(call: [u8]) = "encore_mac_run_js"
+    fn call_bridge(call: [u8], args_json: [u8]) = "encore_mac_call_bridge"
+    fn ask_js(req_id: u64, script: [u8], args_json: [u8], retry: u64) = "encore_mac_ask_js"
+    fn show_web_player() = "encore_mac_show_web_player"
+    fn remove_profile_store(uuid: [u8]) = "encore_mac_remove_profile_store"
+    fn signin_show(host: u64, x: f32, y: f32, w: f32, h: f32) = "encore_mac_signin_show"
+    fn signin_hide() = "encore_mac_signin_hide"
+    fn mic_apps(mut out: [u8]) -> u64 = "encore_mac_mic_apps"
+    fn app_info(bundle_id: [u8], mut out: [u8]) -> u64 = "encore_mac_app_info"
+    fn pick_app(mut out: [u8]) -> u64 = "encore_mac_pick_app"
+    fn update_now_playing(json: [u8]) = "encore_mac_update_now_playing"
+    fn fetch_image(req_id: u64, url: [u8], target_px: u32) = "encore_mac_fetch_image"
+    fn take_image(req_id: u64, mut out: [u8]) -> u64 = "encore_mac_take_image"
+    fn popup_menu(host: u64, x: f32, y: f32, items_json: [u8]) = "encore_mac_popup_menu"
+    fn open_url(url: [u8]) = "encore_mac_open_url"
+    fn bundle_info(mut out: [u8]) -> u64 = "encore_mac_bundle_info"
+    fn check_updates() = "encore_mac_check_updates"
+    fn gen_uuid(mut out: [u8]) -> u64 = "encore_mac_gen_uuid"
+}
+
+pub fn json_escape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(34u8) // '"'
+    let i: u64 = 0u64
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            out.push_str("\\r")
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b < 32u8 {
+            out.push_byte(32u8)
+        } else {
+            out.push_byte(b)
+        }
+        i += 1u64
+    }
+    out.push_byte(34u8)
+    out.into_str_lossy()
+}
+
+pub fn poll_event_str() -> Option<str> needs { EncoreMac } {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(262_144u64, 0u8)
+    let n = EncoreMac.poll_event(mut buf.slice_mut(0u64, 262_144u64))
+    if n == 0u64 {
+        return .None
+    }
+    buf.truncate(n)
+    .Some(buf.into_str_lossy())
+}
+
+pub fn gen_uuid_str() -> str needs { EncoreMac } {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(64u64, 0u8)
+    let n = EncoreMac.gen_uuid(mut buf.slice_mut(0u64, 64u64))
+    buf.truncate(n)
+    buf.into_str_lossy()
+}
+
+pub fn read_mic_apps() -> Vec<str> needs { EncoreMac } {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(16_384u64, 0u8)
+    let n = EncoreMac.mic_apps(mut buf.slice_mut(0u64, 16_384u64))
+    if n == 0u64 {
+        return []
+    }
+    buf.truncate(n)
+    let s = buf.into_str_lossy()
+    let lines = s.lines()
+    let out: Vec<str> = []
+    for l in lines {
+        let trimmed = l.trim()
+        if trimmed.len() > 0u64 {
+            out.push(trimmed)
+        }
+    }
+    out
+}
+
+pub fn read_app_info(bundle_id: str) -> (str, str) needs { EncoreMac } {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(4096u64, 0u8)
+    let bid_b = std.bytes.of_str(bundle_id)
+    let n = EncoreMac.app_info(bid_b.view_of(), mut buf.slice_mut(0u64, 4096u64))
+    if n == 0u64 {
+        return ("", "")
+    }
+    buf.truncate(n)
+    let cur = std.json.Cursor.new(buf.view_of())
+    let name = cur.str_or("name", "") ?? ""
+    let path = cur.str_or("path", "") ?? ""
+    (name, path)
+}
+
+pub fn pick_trigger_app() -> Option<TriggerApp> needs { EncoreMac } {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(4096u64, 0u8)
+    let n = EncoreMac.pick_app(mut buf.slice_mut(0u64, 4096u64))
+    if n == 0u64 {
+        return .None
+    }
+    buf.truncate(n)
+    let cur = std.json.Cursor.new(buf.view_of())
+    let bid = cur.str_or("bundleID", "") ?? ""
+    if bid.len() == 0u64 {
+        return .None
+    }
+    let name = cur.str_or("name", bid.clone()) ?? bid.clone()
+    let path = cur.str_or("path", "") ?? ""
+    .Some(TriggerApp { bundle_id: bid, name, path })
+}
+
+pub fn read_bundle_info() -> BundleInfo needs { EncoreMac } {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(4096u64, 0u8)
+    let n = EncoreMac.bundle_info(mut buf.slice_mut(0u64, 4096u64))
+    if n == 0u64 {
+        return BundleInfo {}
+    }
+    buf.truncate(n)
+    let cur = std.json.Cursor.new(buf.view_of())
+    BundleInfo {
+        version: cur.str_or("version", "0.4.0") ?? "0.4.0"
+        build: cur.str_or("build", "5") ?? "5"
+        os: cur.str_or("os", "macOS") ?? "macOS"
+        bundle_path: cur.str_or("bundlePath", "") ?? ""
+        has_sparkle: cur.bool_or("hasSparkle", false) ?? false
+    }
+}
+
+pub fn take_image_rgba(req_id: u64, byte_len: u64) -> Vec<u8> needs { EncoreMac } {
+    if byte_len == 0u64 || byte_len > 4_194_304u64 {
+        return []
+    }
+    let buf = std.bytes.Bytes.new()
+    buf.resize(byte_len, 0u8)
+    let got = EncoreMac.take_image(req_id, mut buf.slice_mut(0u64, byte_len))
+    buf.truncate(got)
+    buf.into_vec()
+}
+
+pub fn run_js_str(call: str) needs { EncoreMac } {
+    let b = std.bytes.of_str(call)
+    EncoreMac.run_js(b.view_of())
+}
+
+pub fn call_bridge_str(call: str, args_json: str) needs { EncoreMac } {
+    let cb = std.bytes.of_str(call)
+    let ab = std.bytes.of_str(args_json)
+    EncoreMac.call_bridge(cb.view_of(), ab.view_of())
+}
+
+pub fn ask_js_str(req_id: u64, script: str, args_json: str, retry: bool) needs { EncoreMac } {
+    let r: u64 = if retry { 1u64 } else { 0u64 }
+    let sb = std.bytes.of_str(script)
+    let ab = std.bytes.of_str(args_json)
+    EncoreMac.ask_js(req_id, sb.view_of(), ab.view_of(), r)
+}
+
+pub fn open_url_str(url: str) needs { EncoreMac } {
+    let ub = std.bytes.of_str(url)
+    EncoreMac.open_url(ub.view_of())
+}
+
+pub fn load_profile_str(uuid: str) needs { EncoreMac } {
+    let ub = std.bytes.of_str(uuid)
+    EncoreMac.load_profile(ub.view_of())
+}
+
+pub fn remove_profile_store_str(uuid: str) needs { EncoreMac } {
+    let ub = std.bytes.of_str(uuid)
+    EncoreMac.remove_profile_store(ub.view_of())
+}
+
+pub fn fetch_image_str(req_id: u64, url: str, target_px: u32) needs { EncoreMac } {
+    let ub = std.bytes.of_str(url)
+    EncoreMac.fetch_image(req_id, ub.view_of(), target_px)
+}
+
+pub fn set_status_str(playing: bool, title: str, artist: str) needs { EncoreMac } {
+    let p: u64 = if playing { 1u64 } else { 0u64 }
+    let tb = std.bytes.of_str(title)
+    let ab = std.bytes.of_str(artist)
+    EncoreMac.set_status(p, tb.view_of(), ab.view_of())
+}
+
+pub fn update_now_playing_state(s: TrackState) needs { EncoreMac } {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"title\":")
+    b.push_str(json_escape(s.title.clone()))
+    b.push_str(",\"artist\":")
+    b.push_str(json_escape(s.artist.clone()))
+    b.push_str(",\"album\":")
+    b.push_str(json_escape(s.album.clone()))
+    b.push_str(",\"art\":")
+    b.push_str(json_escape(s.art_url.clone()))
+    b.push_str(",\"playing\":")
+    b.push_str(if s.playing { "true" } else { "false" })
+    b.push_str(",\"position\":")
+    b.push_str("${s.position}")
+    b.push_str(",\"duration\":")
+    b.push_str("${s.duration}")
+    b.push_str("}")
+    EncoreMac.update_now_playing(b.view_of())
+}
+
+pub fn url_encode_query(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex = "0123456789ABCDEF"
+    let i: u64 = 0u64
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        let is_alpha = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        let is_digit = b >= 48u8 && b <= 57u8
+        if is_alpha || is_digit || b == 45u8 || b == 95u8 || b == 46u8 || b == 126u8 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37u8) // '%'
+            out.push_byte(hex.byte((b >> 4u8).to_u64()))
+            out.push_byte(hex.byte((b & 15u8).to_u64()))
+        }
+        i += 1u64
+    }
+    out.into_str_lossy()
+}

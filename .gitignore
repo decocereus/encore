@@ -1,4 +1,5 @@
 .build/
+.blood/
 build/
 .DS_Store
 .impeccable/config.local.json

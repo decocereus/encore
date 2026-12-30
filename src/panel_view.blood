@@ -1,0 +1,1009 @@
+namespace encore
+
+// Main floating glass panel: Compact Pill (360x96) and Expanded Drawer (360x620).
+
+pub fn draw_panel(s: AppState, mut v: ui.View<Msg>) {
+    let root_h = s.panel_height()
+    let root_st = v.style(ui.Style {
+        radius: PANEL_RADIUS
+        clip_children: true
+    })
+    v.col("panel_root", ui.Box {
+        w: .Fixed { pt: PANEL_WIDTH }
+        h: .Fixed { pt: root_h }
+        style: root_st
+    }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .EscapePressed)
+        if !s.expanded {
+            draw_compact_player(s, mut v, false)
+        } else if s.signing_in {
+            draw_signin_header(s, mut v)
+        } else {
+            draw_drawer(s, mut v)
+        }
+    }
+}
+
+fn draw_compact_player(s: AppState, mut v: ui.View<Msg>, in_drawer: bool) {
+    let open_tab = if s.player.has_track() { DrawerTab.NowPlaying } else { DrawerTab.Library }
+    let title_st = v.style(ui.Style { color: .Some(col_label()), font: font_body() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let shortcuts = in_drawer && s.tab == .UpNext
+
+    v.row("compact", ui.Box {
+        w: .Fixed { pt: PANEL_WIDTH }
+        h: .Fixed { pt: PILL_HEIGHT }
+        gap: 12.0
+        align: .Center
+        pad: ui.Insets.all(12.0)
+    }) { mut v =>
+        // 72x72 Cover art button
+        v.row("art_btn", ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: 72.0 } }) { mut v =>
+            v.on_click(.ExpandToTab { tab: open_tab })
+            remote_art(mut v, s, "art", s.player.art_url.clone(), 72.0, 13.0)
+        }
+
+        // Right column: title/volume, scrubber, transport + actions
+        v.col("controls", ui.Box { w: .Fill, h: .Fixed { pt: 72.0 }, justify: .SpaceBetween }) { mut v =>
+            // Top row (30pt): Title or VolumeSlider + chevron
+            v.row("top", ui.Box { h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center }) { mut v =>
+                if s.showing_volume {
+                    volume_slider(mut v, s, "vol", 180.0)
+                } else {
+                    v.col("title_btn", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .Center }) { mut v =>
+                        v.on_click(.ExpandToTab { tab: open_tab })
+                        let title_txt = if s.player.has_track() { s.player.title.clone() } else { "Nothing playing" }
+                        v.text("t", title_txt, title_st)
+                        if s.ducked_for() is .Some(app_name) {
+                            v.row("duck_lbl", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                                v.icon("wf", "waveform", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec {
+                                    kind: .Symbol
+                                    pt_size: 10.0
+                                    tint: .Color { color: col_secondary() }
+                                })
+                                v.text("d", "Lowered for ${app_name}", sub_st)
+                            }
+                        } else {
+                            let sub_txt = if s.player.has_track() { s.player.artist.clone() } else { "Open Library" }
+                            v.text("a", sub_txt, sub_st)
+                        }
+                    }
+                }
+                if in_drawer {
+                    glyph_button(mut v, "collapse", "chevron.up", 28.0, 13.0, col_label(), .CollapsePanel)
+                } else {
+                    glyph_button(mut v, "expand", "chevron.down", 28.0, 13.0, col_label(), .ExpandToTab { tab: .Library })
+                }
+            }
+
+            // Middle row (12pt): Compact scrubber
+            scrubber(mut v, s, "scrub", true, 244.0)
+
+            // Bottom row (30pt): Transport + Like + Save + Volume toggle
+            v.row("bottom", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+                transport(mut v, s, "tr", true, shortcuts)
+                v.space()
+                if s.player.signed_in {
+                    if s.current_track() is .Some(cur) {
+                        let liked = s.like_status_of(cur, .None) == .Like
+                        glyph_button(
+                            mut v
+                            "like"
+                            if liked { "heart.fill" } else { "heart" }
+                            28.0
+                            13.0
+                            col_label()
+                            .LikeCurrent
+                        )
+                        if shortcuts {
+                            v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods {}, .LikeCurrent)
+                        }
+                    }
+                }
+                if s.current_track() is .Some(cur) {
+                    let count = s.saved_playlist_count(cur.video_id.clone())
+                    glyph_button(
+                        mut v
+                        "save"
+                        save_symbol(count)
+                        28.0
+                        13.0
+                        col_label()
+                        .OpenSaveMenu { track: cur, anchor_x: 300.0, anchor_y: 86.0, include_rating: true }
+                    )
+                }
+                glyph_button(
+                    mut v
+                    "vol_btn"
+                    if s.showing_volume { "checkmark" } else { "speaker.wave.2.fill" }
+                    28.0
+                    13.0
+                    col_label()
+                    .ToggleVolumeBar
+                )
+            }
+        }
+    }
+}
+
+fn draw_signin_header(s: AppState, mut v: ui.View<Msg>) {
+    let hdr_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    v.col("signin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("hdr", ui.Box {
+            h: .Fixed { pt: 52.0 }
+            gap: 8.0
+            align: .Center
+            pad: ui.Insets.xy(12.0, 0.0)
+        }) { mut v =>
+            glyph_button(mut v, "cancel", "xmark", 32.0, 14.0, col_label(), .CancelSignIn)
+            v.text("title", "Sign in with Google", hdr_st)
+            v.space()
+            if s.signin_loading {
+                v.text("loading", "Loading…", sub_st)
+            }
+        }
+        // Native WKWebView sibling sits cleanly over the remaining (8, 52, 344, 560) region.
+    }
+}
+
+fn draw_drawer(s: AppState, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, .StartNewPlaylist { seed: .None })
+
+    v.stack("drawer_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("drawer_body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.tab != .NowPlaying {
+                draw_compact_player(s, mut v, true)
+            }
+            draw_drawer_nav(s, mut v)
+            v.col("tab_content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                match s.tab {
+                    .NowPlaying => draw_now_playing_tab(s, mut v)
+                    .UpNext => draw_up_next_tab(s, mut v)
+                    .Library => draw_library_tab(s, mut v)
+                }
+            }
+        }
+
+        // Bottom-centered toast overlay
+        if s.toast is .Some(_) {
+            v.col("toast_layer", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .Center
+                justify: .End
+                pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0 }
+            }) { mut v =>
+                toast_view(mut v, s)
+            }
+        }
+    }
+}
+
+fn draw_drawer_nav(s: AppState, mut v: ui.View<Msg>) {
+    let top_pad: f32 = if s.tab == .NowPlaying { 14.0 } else { 2.0 }
+    let has_back = s.tab == .Library && ((s.form is .Some(_)) || (s.open_playlist is .Some(_)))
+    let nav_title_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+
+    v.row("nav", ui.Box {
+        h: .Fixed { pt: 36.0 + top_pad + 10.0 }
+        gap: 6.0
+        align: .Center
+        pad: ui.Insets { left: 14.0, top: top_pad, right: 14.0, bottom: 10.0 }
+    }) { mut v =>
+        if has_back {
+            v.key(ui.KeyIn.Char { ch: 91u32 }, ui.Mods { cmd: true }, .NavBack)
+            glyph_button(mut v, "back", "chevron.left", 28.0, 13.0, col_label(), .NavBack)
+            let lbl = if (s.form is .Some(_)) && (s.open_playlist is .Some(_)) { "Playlist" } else { "Library" }
+            v.text("back_lbl", lbl, nav_title_st)
+            v.space()
+        } else {
+            let menu_y: f32 = if s.tab == .NowPlaying { 50.0 } else { 134.0 }
+            glyph_button(
+                mut v
+                "acct"
+                "person.crop.circle"
+                32.0
+                18.0
+                col_label()
+                .OpenAccountMenu { anchor_x: 16.0, anchor_y: menu_y }
+            )
+            draw_tab_bar(s, mut v)
+            if s.tab == .NowPlaying {
+                glyph_button(mut v, "collapse", "chevron.up", 28.0, 13.0, col_label(), .CollapsePanel)
+            }
+        }
+    }
+}
+
+fn draw_tab_bar(s: AppState, mut v: ui.View<Msg>) {
+    let pill_bg = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(col_fill_field())
+        pad: ui.Insets.all(3.0)
+    })
+    let sel_st = v.style(ui.Style {
+        radius: 9.0
+        bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_subheadline()
+    })
+    let unsel_st = v.style(ui.Style {
+        radius: 9.0
+        hover_bg: .Some(col_fill_hover())
+        color: .Some(col_secondary())
+        font: font_subheadline()
+    })
+    let tabs: [DrawerTab; 3] = [.NowPlaying, .UpNext, .Library]
+    v.row("tabbar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 2.0, align: .Center, style: pill_bg }) { mut v =>
+        let i: u64 = 0u64
+        while i < 3u64 {
+            let t = tabs[i]
+            let st = if s.tab == t { sel_st } else { unsel_st }
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+                v.on_click(.SelectTab { tab: t })
+                v.text("lbl", t.title(), st)
+            }
+            i += 1u64
+        }
+    }
+}
+
+// MARK: - Now Playing Tab
+
+fn draw_now_playing_tab(s: AppState, mut v: ui.View<Msg>) {
+    if !s.player.has_track() {
+        draw_empty_now_playing(s, mut v)
+        return
+    }
+    let title_st = v.style(ui.Style { color: .Some(col_label()), font: font_title(), text_align: .Some(.Center) })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_body(), text_align: .Some(.Center) })
+
+    v.col("now_playing", ui.Box {
+        w: .Fill
+        h: .Fill
+        gap: 14.0
+        align: .Center
+        pad: ui.Insets { left: 18.0, top: 6.0, right: 18.0, bottom: 24.0 }
+    }) { mut v =>
+        if s.player.signed_in {
+            v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods {}, .LikeCurrent)
+            v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods {}, .DislikeCurrent)
+        }
+        v.space()
+        remote_art(mut v, s, "big_art", s.player.art_url.clone(), 266.0, 18.0)
+        v.space()
+
+        // Like + Title/Artist + Save
+        v.row("meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            if s.player.signed_in {
+                if s.current_track() is .Some(cur) {
+                    let liked = s.like_status_of(cur, .None) == .Like
+                    glyph_button(mut v, "like", if liked { "heart.fill" } else { "heart" }, 32.0, 15.0, col_label(), .LikeCurrent)
+                }
+            }
+            v.col("titles", ui.Box { w: .Fill, gap: 3.0, align: .Center }) { mut v =>
+                v.text("t", s.player.title.clone(), title_st)
+                if s.ducked_for() is .Some(app_name) {
+                    v.row("duck_row", ui.Box { gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+                        v.icon("wf", "waveform", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec {
+                            kind: .Symbol
+                            pt_size: 12.0
+                            tint: .Color { color: col_secondary() }
+                        })
+                        v.text("d", "Lowered for ${app_name}", sub_st)
+                    }
+                } else {
+                    let line = if s.player.album.len() > 0u64 {
+                        "${s.player.artist} · ${s.player.album}"
+                    } else {
+                        s.player.artist.clone()
+                    }
+                    v.text("a", line, sub_st)
+                }
+            }
+            if s.current_track() is .Some(cur) {
+                let count = s.saved_playlist_count(cur.video_id.clone())
+                glyph_button(
+                    mut v
+                    "save"
+                    save_symbol(count)
+                    32.0
+                    15.0
+                    col_label()
+                    .OpenSaveMenu { track: cur, anchor_x: 310.0, anchor_y: 418.0, include_rating: true }
+                )
+            }
+        }
+
+        scrubber(mut v, s, "full_scrub", false, 236.0)
+        transport(mut v, s, "full_tr", false, true)
+        volume_slider(mut v, s, "full_vol", 268.0)
+    }
+}
+
+fn draw_empty_now_playing(s: AppState, mut v: ui.View<Msg>) {
+    let well_st = v.style(ui.Style { radius: 22.0, bg: .Some(col_fill_rest()) })
+    let hd_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline(), text_align: .Some(.Center) })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline(), text_align: .Some(.Center) })
+    let btn_st = v.style(ui.Style {
+        radius: 16.0
+        bg: .Some(col_fill_control())
+        hover_bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_body()
+        pad: ui.Insets.xy(16.0, 8.0)
+    })
+
+    v.col("empty_np", ui.Box {
+        w: .Fill
+        h: .Fill
+        gap: 12.0
+        align: .Center
+        justify: .Center
+        pad: ui.Insets.xy(32.0, 0.0)
+    }) { mut v =>
+        v.row("well", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 96.0 }, align: .Center, justify: .Center, style: well_st }) { mut v =>
+            v.icon("mn", "music.note", ui.Size { w: 38.0, h: 38.0 }, ui.IconSpec {
+                kind: .Symbol
+                pt_size: 38.0
+                tint: .Color { color: col_secondary() }
+            })
+        }
+        v.text("h", if s.page_loaded { "Nothing playing" } else { "Starting YouTube Music…" }, hd_st)
+        v.text("p", "Pick something from your library or search for a song.", sub_st)
+        v.button_styled("open_lib", "Open Library", btn_st, .SelectTab { tab: .Library })
+    }
+}
+
+// MARK: - Up Next Tab
+
+fn draw_up_next_tab(s: AppState, mut v: ui.View<Msg>) {
+    if s.player.signed_in {
+        v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods {}, .DislikeCurrent)
+    }
+    let cur_ix: i64 = -1i64
+    let i: u64 = 0u64
+    while i < s.player.queue.len() {
+        if s.player.title.len() > 0u64 && s.player.queue[i].title == s.player.title {
+            cur_ix = i.to_i64()
+            break
+        }
+        i += 1u64
+    }
+    if cur_ix < 0i64 {
+        let j: u64 = 0u64
+        while j < s.player.queue.len() {
+            if s.player.queue[j].selected {
+                cur_ix = j.to_i64()
+                break
+            }
+            j += 1u64
+        }
+    }
+    let start = (cur_ix + 1i64).to_u64()
+    if start >= s.player.queue.len() {
+        let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline() })
+        v.col("empty_q", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("msg", "Nothing queued after this song.", sub_st)
+        }
+        return
+    }
+    let row_st = v.style(ui.Style {
+        radius: 10.0
+        hover_bg: .Some(col_fill_hover())
+        pad: ui.Insets.xy(8.0, 5.0)
+    })
+    let t_st = v.style(ui.Style { color: .Some(col_label()), font: font_body() })
+    let a_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+
+    v.scroll("up_next_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        let k = start
+        while k < s.player.queue.len() {
+            let q = s.player.queue[k]
+            v.row_ix(k, ui.Box { w: .Fill, gap: 10.0, align: .Center, style: row_st }) { mut v =>
+                v.on_click(.PlayQueueItem { index: q.index })
+                remote_art(mut v, s, "th", q.thumb.clone(), 40.0, 6.0)
+                v.col("info", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    v.text("t", q.title.clone(), t_st)
+                    v.text("a", q.artist.clone(), a_st)
+                }
+            }
+            k += 1u64
+        }
+    }
+}
+
+// MARK: - Library Tab
+
+fn draw_library_tab(s: AppState, mut v: ui.View<Msg>) {
+    if !s.page_loaded {
+        let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline() })
+        v.col("lib_loading", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("l", "Loading YouTube Music…", sub_st)
+        }
+        return
+    }
+    if s.form is .Some(form) {
+        draw_playlist_form(s, form, mut v)
+        return
+    }
+    if s.player.signed_in {
+        if s.open_playlist is .Some(pl) {
+            draw_playlist_detail(s, pl, mut v)
+            return
+        }
+    }
+
+    v.col("lib_main", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        draw_search_field(s, mut v)
+        let q = s.search_query.trim()
+        if q.len() == 0u64 {
+            if s.player.signed_in {
+                draw_playlist_list(s, mut v)
+            } else {
+                draw_connect_view(mut v)
+            }
+        } else {
+            draw_search_results(s, q, mut v)
+        }
+    }
+}
+
+fn draw_search_field(s: AppState, mut v: ui.View<Msg>) {
+    let field_bg = v.style(ui.Style {
+        radius: 11.0
+        bg: .Some(col_fill_field())
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let placeholder = if s.player.signed_in { "Your library and YouTube Music" } else { "Search YouTube Music" }
+    let input_st = v.style(ui.Style { color: .Some(col_label()), font: font_body() })
+
+    v.row("search_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.row("search_box", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 6.0, align: .Center, style: field_bg }) { mut v =>
+            v.icon("mg", "magnifyingglass", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec {
+                kind: .Symbol
+                pt_size: 13.0
+                tint: .Color { color: col_secondary() }
+            })
+            v.field(
+                "q"
+                placeholder
+                s.search_query.clone()
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: input_st }
+                { move txt => Msg.SetSearchQuery { query: txt } }
+            )
+            if s.search_query.len() > 0u64 {
+                glyph_button(mut v, "clr", "xmark.circle.fill", 22.0, 13.0, col_secondary(), .ClearSearch)
+            }
+        }
+    }
+}
+
+fn draw_playlist_list(s: AppState, mut v: ui.View<Msg>) {
+    let sec_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline() })
+    let hd_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline(), text_align: .Some(.Center) })
+    let btn_st = v.style(ui.Style {
+        radius: 14.0
+        bg: .Some(col_fill_control())
+        hover_bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_subheadline()
+        pad: ui.Insets.xy(14.0, 6.0)
+    })
+
+    if s.library.len() == 0u64 && (s.library_loading || (s.library_error is .Some(_))) {
+        v.col("lib_err", ui.Box {
+            w: .Fill
+            h: .Fill
+            gap: 10.0
+            align: .Center
+            justify: .Center
+            pad: ui.Insets.xy(28.0, 0.0)
+        }) { mut v =>
+            if s.library_error is .Some(err) {
+                v.text("h", "Couldn't load your library", hd_st)
+                v.text("e", err.clone(), sub_st)
+                v.button_styled("retry", "Try Again", btn_st, .ReloadLibrary)
+            } else {
+                v.text("l", "Loading library…", sub_st)
+            }
+        }
+        return
+    }
+
+    let new_btn_st = v.style(ui.Style {
+        radius: 8.0
+        hover_bg: .Some(col_fill_hover())
+        color: .Some(col_secondary())
+        font: font_subheadline()
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+
+    v.scroll("pl_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        // Liked Songs first
+        let i: u64 = 0u64
+        while i < s.library.len() {
+            if s.library[i].is_liked_music() {
+                draw_playlist_row(s, mut v, i, s.library[i], "Your liked songs")
+            }
+            i += 1u64
+        }
+
+        // Playlists header + New Playlist button
+        v.row("pl_hdr", ui.Box {
+            w: .Fill
+            align: .Center
+            pad: ui.Insets { left: 8.0, top: 12.0, right: 4.0, bottom: 4.0 }
+        }) { mut v =>
+            v.text("lbl", "Playlists", sec_st)
+            v.space()
+            v.row("new_pl", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: new_btn_st }) { mut v =>
+                v.on_click(.StartNewPlaylist { seed: .None })
+                v.icon("p", "plus", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec {
+                    kind: .Symbol
+                    pt_size: 11.0
+                    tint: .Color { color: col_secondary() }
+                })
+                v.text("t", "New Playlist", sec_st)
+            }
+        }
+
+        // Other playlists
+        let j: u64 = 0u64
+        while j < s.library.len() {
+            if !s.library[j].is_liked_music() {
+                draw_playlist_row(s, mut v, j, s.library[j], s.library[j].subtitle.clone())
+            }
+            j += 1u64
+        }
+        v.spacer("pad_bot", .Fixed { pt: 1.0 }, .Fixed { pt: 10.0 })
+    }
+}
+
+fn draw_playlist_row(s: AppState, mut v: ui.View<Msg>, ix: u64, pl: Playlist, subtitle: str) {
+    let row_st = v.style(ui.Style {
+        radius: 12.0
+        hover_bg: .Some(col_fill_hover())
+        pad: ui.Insets.all(8.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(col_label()), font: font_body() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let play_bg = v.style(ui.Style {
+        radius: 14.0
+        bg: .Some(col_accent())
+        hover_bg: .Some(ui.Color.with_alpha(col_accent(), 0.85))
+    })
+    let display_title = if pl.is_liked_music() { "Liked Songs" } else { pl.title.clone() }
+
+    v.row_ix(ix, ui.Box { w: .Fill, gap: 12.0, align: .Center, style: row_st }) { mut v =>
+        v.on_click(.OpenPlaylist { playlist: pl.clone() })
+        if pl.is_liked_music() {
+            liked_tile(mut v, "liked", 48.0, 8.0)
+        } else {
+            remote_art(mut v, s, "th", pl.thumb.clone(), 48.0, 8.0)
+        }
+        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("t", display_title, title_st)
+            v.text("s", subtitle, sub_st)
+        }
+        v.row("play_btn", ui.Box {
+            w: .Fixed { pt: 28.0 }
+            h: .Fixed { pt: 28.0 }
+            align: .Center
+            justify: .Center
+            style: play_bg
+        }) { mut v =>
+            v.on_click(.PlayPlaylist { playlist: pl.clone(), start_track: .None })
+            v.icon("p", "play.fill", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec {
+                kind: .Symbol
+                pt_size: 11.0
+                tint: .Color { color: col_white() }
+            })
+        }
+    }
+}
+
+fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+        i += 1u64
+    }
+    out.into_str_lossy()
+}
+
+fn contains_ci(haystack: str, needle: str) -> bool {
+    let h = ascii_lower(haystack)
+    let n = ascii_lower(needle)
+    let pos = h.find(n) ?? 999_999u64
+    pos < 999_999u64
+}
+
+fn draw_search_results(s: AppState, query: str, mut v: ui.View<Msg>) {
+    let sec_st = v.style(ui.Style {
+        color: .Some(col_secondary())
+        font: font_subheadline()
+        pad: ui.Insets { left: 8.0, top: 10.0, right: 8.0, bottom: 4.0 }
+    })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline(), pad: ui.Insets.xy(8.0, 4.0) })
+
+    let matched_pls: Vec<Playlist> = []
+    for p in s.library {
+        let name = if p.is_liked_music() { "Liked Songs" } else { p.title.clone() }
+        if contains_ci(name, query) {
+            matched_pls.push(p.clone())
+        }
+    }
+
+    v.scroll("search_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        if matched_pls.len() > 0u64 {
+            v.text("sec_lib", "In Your Library", sec_st)
+            let i: u64 = 0u64
+            while i < matched_pls.len() {
+                let p = matched_pls[i]
+                let sub = if p.is_liked_music() { "Your liked songs" } else { p.subtitle.clone() }
+                draw_playlist_row(s, mut v, 1000u64 + i, p, sub)
+                i += 1u64
+            }
+        }
+        v.text("sec_songs", "Songs", sec_st)
+        if s.search_error is .Some(err) {
+            v.text("serr", err.clone(), sub_st)
+        } else if s.search_results.len() == 0u64 {
+            if s.searching {
+                v.text("sload", "Searching…", sub_st)
+            } else {
+                v.text("sempty", "No songs match \"${query}\".", sub_st)
+            }
+        } else {
+            let j: u64 = 0u64
+            while j < s.search_results.len() {
+                draw_song_row(s, mut v, j, s.search_results[j], .None, false)
+                j += 1u64
+            }
+        }
+        v.spacer("pad_bot", .Fixed { pt: 1.0 }, .Fixed { pt: 10.0 })
+    }
+}
+
+fn draw_song_row(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    ix: u64,
+    track: Track,
+    playlist: Option<Playlist>,
+    removable: bool
+) {
+    let is_cur = track.video_id == s.player.video_id
+    let row_st = v.style(ui.Style {
+        radius: 10.0
+        hover_bg: .Some(col_fill_hover())
+        pad: ui.Insets.xy(8.0, 5.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(if is_cur { col_white() } else { col_label() }), font: font_body() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let play_msg = match playlist {
+        .Some(p) => Msg.PlayPlaylist { playlist: p.clone(), start_track: .Some(track.clone()) }
+        .None => Msg.PlayTrack { track: track.clone() }
+    }
+
+    v.row_ix(ix, ui.Box { w: .Fill, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+        v.on_click(move play_msg)
+        remote_art(mut v, s, "th", track.thumb.clone(), 40.0, 6.0)
+        v.col("info", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("t", track.title.clone(), title_st)
+            v.text("s", track.subtitle.clone(), sub_st)
+        }
+        if is_cur {
+            v.icon("cur", "waveform", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec {
+                kind: .Symbol
+                pt_size: 12.0
+                tint: .Color { color: col_accent() }
+            })
+        }
+        if s.player.signed_in {
+            let liked = s.like_status_of(track.clone(), playlist.clone()) == .Like
+            glyph_button(
+                mut v
+                "lk"
+                if liked { "heart.fill" } else { "heart" }
+                24.0
+                11.0
+                if liked { col_label() } else { col_secondary() }
+                .RateTrack { track: track.clone(), status: .Like, playlist: playlist.clone() }
+            )
+            if removable {
+                if playlist is .Some(p) {
+                    glyph_button(
+                        mut v
+                        "rm"
+                        "minus.circle"
+                        24.0
+                        11.0
+                        col_secondary()
+                        .RemoveTrack { track: track.clone(), playlist: p.clone() }
+                    )
+                }
+            } else {
+                glyph_button(
+                    mut v
+                    "sv"
+                    "plus.circle"
+                    24.0
+                    11.0
+                    col_secondary()
+                    .OpenSaveMenu { track: track.clone(), anchor_x: 310.0, anchor_y: 340.0, include_rating: false }
+                )
+            }
+        }
+        glyph_button(
+            mut v
+            "more"
+            "ellipsis"
+            24.0
+            11.0
+            col_secondary()
+            .OpenTrackMenu { track: track.clone(), playlist: playlist.clone(), removable, anchor_x: 316.0, anchor_y: 340.0 }
+        )
+    }
+}
+
+fn draw_playlist_detail(s: AppState, pl: Playlist, mut v: ui.View<Msg>) {
+    let header = match s.detail {
+        .Some(det) => det.playlist.clone()
+        .None => pl.clone()
+    }
+    let editable = match s.detail {
+        .Some(det) => det.editable
+        .None => false
+    }
+    let removable = header.is_liked_music() || editable
+    let hd_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let play_btn_st = v.style(ui.Style {
+        radius: 14.0
+        bg: .Some(col_accent())
+        hover_bg: .Some(ui.Color.with_alpha(col_accent(), 0.85))
+        color: .Some(col_white())
+        font: font_subheadline()
+        pad: ui.Insets.xy(14.0, 6.0)
+    })
+    let sec_btn_st = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(col_fill_control())
+        hover_bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_caption()
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+    let del_btn_st = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(col_danger())
+        color: .Some(col_white())
+        font: font_caption()
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+
+    v.col("pl_detail", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        // Playlist header
+        v.row("hdr", ui.Box { w: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            if header.is_liked_music() {
+                liked_tile(mut v, "liked", 76.0, 12.0)
+            } else {
+                remote_art(mut v, s, "art", header.thumb.clone(), 76.0, 12.0)
+            }
+            v.col("meta", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                v.text("t", if header.is_liked_music() { "Liked Songs" } else { header.title.clone() }, hd_st)
+                if s.detail is .Some(det) {
+                    let count = det.tracks.len()
+                    let c_txt = if count == 1u64 { "1 song" } else { "${count} songs" }
+                    let sum = if !det.playlist.is_liked_music() {
+                        match det.privacy {
+                            .Some(pr) => "${c_txt} · ${pr.title()}"
+                            .None => c_txt
+                        }
+                    } else {
+                        c_txt
+                    }
+                    v.text("s", sum, sub_st)
+                }
+                if s.confirming_delete {
+                    v.row("del_conf", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        v.text("ask", "Delete?", sub_st)
+                        v.button_styled("cancel", "Cancel", sec_btn_st, .CancelDeletePlaylist)
+                        v.button_styled("confirm", "Delete", del_btn_st, .ConfirmDeletePlaylist)
+                    }
+                } else {
+                    v.row("acts", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        v.row("play_all", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: play_btn_st }) { mut v =>
+                            v.on_click(.PlayPlaylist { playlist: header.clone(), start_track: .None })
+                            v.icon("p", "play.fill", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec {
+                                kind: .Symbol
+                                pt_size: 10.0
+                                tint: .Color { color: col_white() }
+                            })
+                            v.text("l", "Play", v.style(ui.Style { color: .Some(col_white()), font: font_subheadline() }))
+                        }
+                        if editable && !header.is_liked_music() {
+                            glyph_button(mut v, "opt", "ellipsis", 28.0, 14.0, col_label(), .OpenPlaylistMenu { anchor_x: 200.0, anchor_y: 230.0 })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Track list
+        if s.detail is .Some(det) {
+            let visible: Vec<Track> = []
+            for tr in det.tracks {
+                let hidden = match s.pending_removal {
+                    .Some(rem) => rem.playlist.id == header.id && rem.track.video_id == tr.video_id
+                    .None => false
+                }
+                if !hidden {
+                    visible.push(tr.clone())
+                }
+            }
+            if visible.len() == 0u64 {
+                let empty_st = v.style(ui.Style {
+                    color: .Some(col_secondary())
+                    font: font_subheadline()
+                    text_align: .Some(.Center)
+                })
+                let msg = if header.is_liked_music() {
+                    "Songs you like show up here."
+                } else {
+                    "No songs yet. Use the save button on any song to add it here."
+                }
+                v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(32.0, 0.0) }) { mut v =>
+                    v.text("m", msg, empty_st)
+                }
+            } else {
+                v.scroll("tracks_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    let i: u64 = 0u64
+                    while i < visible.len() {
+                        draw_song_row(s, mut v, i, visible[i], .Some(header.clone()), removable)
+                        i += 1u64
+                    }
+                    v.spacer("pad_bot", .Fixed { pt: 1.0 }, .Fixed { pt: 10.0 })
+                }
+            }
+        } else if s.detail_error is .Some(err) {
+            v.text("derr", err.clone(), v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline(), pad: ui.Insets.xy(18.0, 0.0) }))
+        } else {
+            v.col("dload", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text("l", "Loading playlist…", sub_st)
+            }
+        }
+    }
+}
+
+fn draw_playlist_form(s: AppState, form: PlaylistForm, mut v: ui.View<Msg>) {
+    let is_create = form.mode is .Create { .. }
+    let hd_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline() })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_caption() })
+    let input_bg = v.style(ui.Style {
+        radius: 10.0
+        bg: .Some(col_fill_field())
+        color: .Some(col_label())
+        font: font_body()
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let sec_btn = v.style(ui.Style {
+        radius: 14.0
+        bg: .Some(col_fill_control())
+        hover_bg: .Some(col_fill_selected())
+        color: .Some(col_label())
+        font: font_subheadline()
+        pad: ui.Insets.xy(14.0, 7.0)
+    })
+    let can_submit = form.name.trim().len() > 0u64 && !form.saving
+    let prim_btn = v.style(ui.Style {
+        radius: 14.0
+        bg: .Some(if can_submit { col_accent() } else { col_fill_rest() })
+        color: .Some(if can_submit { col_white() } else { col_tertiary() })
+        font: font_subheadline()
+        pad: ui.Insets.xy(16.0, 7.0)
+    })
+
+    v.col("pl_form", ui.Box {
+        w: .Fill
+        h: .Fill
+        gap: 14.0
+        pad: ui.Insets { left: 18.0, top: 4.0, right: 18.0, bottom: 16.0 }
+    }) { mut v =>
+        v.text("h", if is_create { "New Playlist" } else { "Edit Details" }, hd_st)
+        v.field(
+            "name"
+            "Playlist name"
+            form.name.clone()
+            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: input_bg }
+            { move txt => Msg.FormSetName { name: txt } }
+        )
+        let priv_labels: [str; 3] = ["Private", "Unlisted", "Public"]
+        ui.kit.segments(
+            mut v
+            "priv"
+            priv_labels
+            form.privacy.index()
+            PANEL_WIDTH - 36.0
+            .Dark
+            { ix => Msg.FormSetPrivacy { privacy: PlaylistPrivacy.from_index(ix) } }
+        )
+
+        if form.mode is .Create { seed } {
+            if seed is .Some(tr) {
+                let card_st = v.style(ui.Style {
+                    radius: 12.0
+                    bg: .Some(col_fill_rest())
+                    pad: ui.Insets.all(8.0)
+                })
+                v.row("seed_card", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+                    remote_art(mut v, s, "st", tr.thumb.clone(), 36.0, 6.0)
+                    v.col("si", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        v.text("t", "Start with ${tr.title}", v.style(ui.Style { color: .Some(col_label()), font: font_subheadline() }))
+                        v.text("a", tr.subtitle.clone(), sub_st)
+                    }
+                    ui.kit.switch_compact(mut v, "inc", "", form.include_seed, .FormToggleSeed, .Dark)
+                }
+            }
+        }
+
+        if form.error is .Some(err) {
+            v.text("err", err.clone(), sub_st)
+        }
+
+        v.row("btns", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            if form.saving {
+                v.text("sav", "Saving…", sub_st)
+            }
+            v.button_styled("cancel", "Cancel", sec_btn, .FormCancel)
+            v.button_styled(
+                "submit"
+                if is_create { "Create" } else { "Save" }
+                prim_btn
+                if can_submit { Msg.FormSubmit } else { Msg.Noop }
+            )
+        }
+    }
+}
+
+fn draw_connect_view(mut v: ui.View<Msg>) {
+    let hd_st = v.style(ui.Style { color: .Some(col_label()), font: font_headline(), text_align: .Some(.Center) })
+    let sub_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_subheadline(), text_align: .Some(.Center) })
+    let btn_st = v.style(ui.Style {
+        radius: 18.0
+        bg: .Some(col_accent())
+        hover_bg: .Some(ui.Color.with_alpha(col_accent(), 0.85))
+        color: .Some(col_white())
+        font: font_body()
+        pad: ui.Insets.xy(20.0, 10.0)
+    })
+
+    v.col("connect", ui.Box {
+        w: .Fill
+        h: .Fill
+        gap: 12.0
+        align: .Center
+        justify: .Center
+        pad: ui.Insets.xy(28.0, 0.0)
+    }) { mut v =>
+        v.icon("ic", "person.crop.circle.badge.plus", ui.Size { w: 38.0, h: 38.0 }, ui.IconSpec {
+            kind: .Symbol
+            pt_size: 38.0
+            tint: .Color { color: col_secondary() }
+        })
+        v.text("h", "Sign in to see your library", hd_st)
+        v.text("p", "Your liked songs and playlists come from your Google account. Search and playback work without signing in.", sub_st)
+        v.button_styled("si", "Sign In with Google", btn_st, .StartSignIn)
+    }
+}

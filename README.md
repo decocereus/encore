@@ -30,8 +30,8 @@ Encore is an unofficial client. It isn't affiliated with or endorsed by Google o
 
 ## Requirements
 
-- macOS 26 or later (Encore uses Liquid Glass)
-- Xcode 26 or later to build
+- macOS 26 or later on Apple silicon (Encore uses Liquid Glass)
+- [Blood](https://github.com/anomalyco/blood) 0.0.25 and Xcode Command Line Tools to build
 
 ## Install
 
@@ -49,7 +49,7 @@ open build/Encore.app
 
 ### Release
 
-`release.sh` builds a universal (Apple silicon and Intel) app, signs it with the Developer ID certificate and hardened runtime, packs it into `build/Encore-<version>.dmg`, notarizes it and staples the ticket. It also writes `build/appcast.xml`, the Sparkle feed that tells installed copies about the new version, signed with Encore's update key.
+`release.sh` builds a native Apple silicon app with Blood, signs it with the Developer ID certificate and hardened runtime, packs it into `build/Encore-<version>.dmg`, notarizes it and staples the ticket. It also writes `build/appcast.xml`, the Sparkle feed that tells installed copies about the new version, signed with Encore's update key.
 
 ```sh
 ./release.sh                  # signed, notarized DMG and appcast
@@ -62,13 +62,11 @@ To ship a new version, raise both `CFBundleShortVersionString` (shown to people)
 The release Mac needs two things in its keychain:
 
 - **Notarization credentials** in the profile `encore-notary`. With an App Store Connect API key: `xcrun notarytool store-credentials encore-notary --key AuthKey_<id>.p8 --key-id <id> --issuer <issuer-uuid>`.
-- **The Sparkle signing key** under the account `encore`. Back it up with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account encore -x encore-sparkle.key` and keep the file somewhere safe. Without it, installed copies reject every future update.
-
-`build.sh` uses `xcrun swift` so it builds with Xcode's toolchain even if another Swift (for example from swiftly) comes first on your `PATH`.
+- **The Sparkle signing key** under the account `encore`. Back it up with `.build/sparkle/bin/generate_keys --account encore -x encore-sparkle.key` and keep the file somewhere safe. Without it, installed copies reject every future update.
 
 ## How it works
 
-YouTube Music's own web player runs in a hidden `WKWebView`, which handles your account, Premium and streaming. An injected script (`Sources/Encore/Bridge.swift`) reports playback state to Swift and exposes commands. The SwiftUI interface draws everything you see. Search, the library and playlists use the InnerTube JSON API from inside the page, signed with the page's own session.
+YouTube Music's own web player runs in a hidden `WKWebView`, which handles your account, Premium and streaming. An injected script (`native/encore_mac.m`) reports playback state to Blood and exposes commands. The native Blood `pkg/ui` interface draws everything you see over macOS Liquid Glass. Search, the library and playlists use the InnerTube JSON API from inside the page, signed with the page's own session.
 
 ### Sign-in
 

@@ -1,0 +1,322 @@
+namespace encore
+
+// Encore "Quiet" Liquid Glass design tokens (from DESIGN.md).
+
+pub fn col_accent() -> ui.Color { ui.Color.srgb(10u8, 132u8, 255u8, 1.0) }
+pub fn col_white() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+pub fn col_label() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.90) }
+pub fn col_secondary() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.56) }
+pub fn col_tertiary() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.30) }
+
+pub fn col_fill_rest() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.06) }
+pub fn col_fill_hover() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.08) }
+pub fn col_fill_field() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.09) }
+pub fn col_fill_control() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.11) }
+pub fn col_fill_selected() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.16) }
+pub fn col_fill_on() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.22) }
+pub fn col_border_subtle() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.14) }
+pub fn col_track_bg() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.24) }
+pub fn col_track_fg() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.88) }
+pub fn col_toast_bg() -> ui.Color { ui.Color.srgb(36u8, 36u8, 40u8, 0.92) }
+pub fn col_settings_bg() -> ui.Color { ui.Color.srgb(28u8, 28u8, 32u8, 1.0) }
+pub fn col_card_bg() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.05) }
+pub fn col_danger() -> ui.Color { ui.Color.srgb(255u8, 69u8, 58u8, 1.0) }
+
+pub fn font_title() -> ui.Font { ui.Font { size_pt: 17.0, line_height: 22.0 } }
+pub fn font_headline() -> ui.Font { ui.Font { size_pt: 14.0, line_height: 18.0 } }
+pub fn font_body() -> ui.Font { ui.Font { size_pt: 13.0, line_height: 17.0 } }
+pub fn font_subheadline() -> ui.Font { ui.Font { size_pt: 12.0, line_height: 16.0 } }
+pub fn font_caption() -> ui.Font { ui.Font { size_pt: 11.0, line_height: 14.0 } }
+pub fn font_time() -> ui.Font { ui.Font { size_pt: 11.0, line_height: 14.0, tabular_digits: true } }
+
+pub fn format_time(seconds: f64) -> str {
+    if seconds < 0.0 {
+        return "0:00"
+    }
+    let total = seconds.to_u64()
+    let mins = total / 60u64
+    let secs = total % 60u64
+    if secs < 10u64 {
+        "${mins}:0${secs}"
+    } else {
+        "${mins}:${secs}"
+    }
+}
+
+pub fn save_symbol(count: u64) -> str {
+    if count == 0u64 {
+        "plus.circle"
+    } else if count <= 50u64 {
+        "${count}.circle.fill"
+    } else {
+        "checkmark.circle.fill"
+    }
+}
+
+pub fn glyph_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    symbol: str,
+    size: f32,
+    pt_size: f32,
+    color: ui.Color,
+    move msg: Msg
+) {
+    let st = v.style(ui.Style {
+        radius: size * 0.5
+        hover_bg: .Some(col_fill_control())
+        pressed_bg: .Some(col_fill_selected())
+        color: .Some(color)
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: size }
+        h: .Fixed { pt: size }
+        align: .Center
+        justify: .Center
+        style: st
+    }) { mut v =>
+        v.on_click(move msg)
+        v.icon("ic", symbol, ui.Size { w: pt_size, h: pt_size }, ui.IconSpec {
+            kind: .Symbol
+            pt_size
+            tint: .Color { color }
+        })
+    }
+}
+
+pub fn remote_art(
+    mut v: ui.View<Msg>,
+    s: AppState,
+    key: str,
+    url: str,
+    size: f32,
+    radius: f32
+) {
+    let box_st = v.style(ui.Style {
+        radius
+        bg: .Some(col_fill_field())
+        clip_children: true
+    })
+    v.stack(key, ui.Box {
+        w: .Fixed { pt: size }
+        h: .Fixed { pt: size }
+        align: .Center
+        justify: .Center
+        style: box_st
+    }) { mut v =>
+        if url.len() > 0u64 {
+            if s.img_ids.lookup_str(url) is .Some(img_id) {
+                let img_st = v.style(ui.Style { radius, clip_children: true })
+                v.image_styled("img", ui.Size { w: size, h: size }, img_id, img_st)
+                return
+            }
+        }
+        let icon_pt = size * 0.36
+        v.icon("ph", "music.note", ui.Size { w: icon_pt, h: icon_pt }, ui.IconSpec {
+            kind: .Symbol
+            pt_size: icon_pt
+            tint: .Color { color: col_tertiary() }
+        })
+    }
+}
+
+pub fn liked_tile(mut v: ui.View<Msg>, key: str, size: f32, radius: f32) {
+    let st = v.style(ui.Style {
+        radius
+        bg: .Some(col_fill_on())
+        border: .Some(col_border_subtle())
+        border_w: 0.5
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: size }
+        h: .Fixed { pt: size }
+        align: .Center
+        justify: .Center
+        style: st
+    }) { mut v =>
+        let pt = size * 0.4
+        v.icon("heart", "heart.fill", ui.Size { w: pt, h: pt }, ui.IconSpec {
+            kind: .Symbol
+            pt_size: pt
+            tint: .Color { color: col_label() }
+        })
+    }
+}
+
+pub fn scrubber(mut v: ui.View<Msg>, s: AppState, key: str, compact: bool, bar_w: f32) {
+    let duration = if s.player.duration > 1.0 { s.player.duration } else { 1.0 }
+    let raw_pos = match s.scrubbing {
+        .Some(p) => p
+        .None => s.player.position_at(s.now_ns)
+    }
+    let pos = if raw_pos < 0.0 { 0.0 } else if raw_pos > duration { duration } else { raw_pos }
+    let frac = (pos / duration).to_f32()
+    let clamped_frac = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
+    let can_seek = s.player.has_track() && s.player.duration > 0.0
+    let bar_h: f32 = if compact { 3.0 } else { 4.0 }
+    let fill_w = bar_w * clamped_frac
+
+    let track_st = v.style(ui.Style {
+        radius: bar_h * 0.5
+        bg: .Some(col_track_bg())
+        clip_children: true
+    })
+    let fill_st = v.style(ui.Style {
+        radius: bar_h * 0.5
+        bg: .Some(col_track_fg())
+    })
+    let hit_st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 4.0) })
+    let time_st = v.style(ui.Style { color: .Some(col_secondary()), font: font_time() })
+
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        if !compact {
+            v.text("pos", format_time(pos), time_st)
+        }
+        v.row("track_hit", ui.Box {
+            w: .Fixed { pt: bar_w }
+            h: .Fixed { pt: if compact { 12.0 } else { 16.0 } }
+            align: .Center
+            style: hit_st
+        }) { mut v =>
+            if can_seek {
+                v.on_drag() { ev =>
+                    let w = if ev.rect.w > 1.0 { ev.rect.w } else { bar_w }
+                    let r = (ev.x - ev.rect.x) / w
+                    let cr = if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }
+                    let sec = cr.to_f64() * duration
+                    match ev.kind {
+                        .Start => .Some(.SeekPreview { seconds: sec })
+                        .Move => .Some(.SeekPreview { seconds: sec })
+                        .End => .Some(.SeekCommit { seconds: sec })
+                        .Cancel => .Some(.SeekCommit { seconds: pos })
+                    }
+                }
+            }
+            v.row("bg", ui.Box {
+                w: .Fixed { pt: bar_w }
+                h: .Fixed { pt: bar_h }
+                align: .Center
+                style: track_st
+            }) { mut v =>
+                if fill_w > 0.5 {
+                    v.rect("fg", ui.Box {
+                        w: .Fixed { pt: fill_w }
+                        h: .Fixed { pt: bar_h }
+                        style: fill_st
+                    })
+                }
+            }
+        }
+        if !compact {
+            v.text("dur", format_time(s.player.duration), time_st)
+        }
+    }
+}
+
+pub fn volume_slider(mut v: ui.View<Msg>, s: AppState, key: str, slider_w: f32) {
+    let vol_f = (s.player.volume / 100.0).to_f32()
+    let clamped = if vol_f < 0.0 { 0.0 } else if vol_f > 1.0 { 1.0 } else { vol_f }
+    let bar_h: f32 = 4.0
+    let fill_w = slider_w * clamped
+    let track_st = v.style(ui.Style { radius: 2.0, bg: .Some(col_track_bg()), clip_children: true })
+    let fill_st = v.style(ui.Style { radius: 2.0, bg: .Some(col_track_fg()) })
+
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.icon("lo", "speaker.fill", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec {
+            kind: .Symbol
+            pt_size: 11.0
+            tint: .Color { color: col_secondary() }
+        })
+        v.row("vol_hit", ui.Box {
+            w: .Fixed { pt: slider_w }
+            h: .Fixed { pt: 16.0 }
+            align: .Center
+        }) { mut v =>
+            v.on_drag() { ev =>
+                let w = if ev.rect.w > 1.0 { ev.rect.w } else { slider_w }
+                let r = (ev.x - ev.rect.x) / w
+                let cr = if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }
+                .Some(.SetVolume { volume: cr.to_f64() * 100.0 })
+            }
+            v.row("bg", ui.Box {
+                w: .Fixed { pt: slider_w }
+                h: .Fixed { pt: bar_h }
+                align: .Center
+                style: track_st
+            }) { mut v =>
+                if fill_w > 0.5 {
+                    v.rect("fg", ui.Box {
+                        w: .Fixed { pt: fill_w }
+                        h: .Fixed { pt: bar_h }
+                        style: fill_st
+                    })
+                }
+            }
+        }
+        v.icon("hi", "speaker.wave.3.fill", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec {
+            kind: .Symbol
+            pt_size: 12.0
+            tint: .Color { color: col_secondary() }
+        })
+    }
+}
+
+pub fn transport(mut v: ui.View<Msg>, s: AppState, key: str, compact: bool, shortcuts: bool) {
+    let btn_sz: f32 = if compact { 28.0 } else { 44.0 }
+    let play_sz: f32 = if compact { 32.0 } else { 52.0 }
+    let icon_pt: f32 = if compact { 13.0 } else { 20.0 }
+    let play_pt: f32 = if compact { 16.0 } else { 26.0 }
+    let gap: f32 = if compact { 2.0 } else { 26.0 }
+    let play_sym = if s.player.playing { "pause.fill" } else { "play.fill" }
+    let play_col = if s.player.has_track() { col_label() } else { col_tertiary() }
+
+    v.row(key, ui.Box { gap, align: .Center, justify: .Center }) { mut v =>
+        glyph_button(mut v, "prev", "backward.fill", btn_sz, icon_pt, col_label(), .PrevTrack)
+        glyph_button(
+            mut v
+            "play"
+            play_sym
+            play_sz
+            play_pt
+            play_col
+            if s.player.has_track() { Msg.PlayPause } else { Msg.Noop }
+        )
+        glyph_button(mut v, "next", "forward.fill", btn_sz, icon_pt, col_label(), .NextTrack)
+    }
+    if shortcuts && s.player.has_track() {
+        v.key(ui.KeyIn.Space, ui.Mods {}, .PlayPause)
+    }
+}
+
+pub fn toast_view(mut v: ui.View<Msg>, s: AppState) {
+    if s.toast is .Some(t) {
+        let capsule = v.style(ui.Style {
+            radius: 14.0
+            bg: .Some(col_toast_bg())
+            border: .Some(col_border_subtle())
+            border_w: 0.5
+            pad: ui.Insets.xy(12.0, 5.0)
+            overlay: true
+        })
+        let txt_st = v.style(ui.Style { color: .Some(col_label()), font: font_caption() })
+        let undo_st = v.style(ui.Style {
+            color: .Some(col_accent())
+            font: font_caption()
+            radius: 6.0
+            hover_bg: .Some(col_fill_control())
+            pad: ui.Insets.xy(6.0, 2.0)
+        })
+        v.row("toast", ui.Box {
+            w: .Hug
+            h: .Fixed { pt: 28.0 }
+            gap: 8.0
+            align: .Center
+            style: capsule
+        }) { mut v =>
+            v.text("msg", t.text.clone(), txt_st)
+            if t.has_undo {
+                v.button_styled("undo", "Undo", undo_st, .UndoRemoval)
+            }
+        }
+    }
+}
