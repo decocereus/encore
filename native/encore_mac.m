@@ -71,6 +71,7 @@ static NSString *const kBridgeScript =
 @"    const md = navigator.mediaSession && navigator.mediaSession.metadata;\n"
 @"    const cfg = window.ytcfg;\n"
 @"    const data = p && p.getVideoData ? p.getVideoData() : null;\n"
+@"    const fin = (x, def) => (typeof x === 'number' && isFinite(x)) ? x : def;\n"
 @"    return {\n"
 @"      type: 'state',\n"
 @"      videoId: (data && data.video_id) || '',\n"
@@ -79,9 +80,9 @@ static NSString *const kBridgeScript =
 @"      album: (md && md.album) || '',\n"
 @"      art: md && md.artwork && md.artwork.length ? md.artwork[md.artwork.length - 1].src : '',\n"
 @"      playing: !!v && !v.paused && !v.ended,\n"
-@"      position: p && p.getCurrentTime ? p.getCurrentTime() : (v ? v.currentTime : 0),\n"
-@"      duration: p && p.getDuration ? p.getDuration() : (v && isFinite(v.duration) ? v.duration : 0),\n"
-@"      volume: p && p.getVolume ? p.getVolume() : (v ? Math.round(v.volume * 100) : 100),\n"
+@"      position: fin(p && p.getCurrentTime ? p.getCurrentTime() : (v ? v.currentTime : 0), 0),\n"
+@"      duration: fin(p && p.getDuration ? p.getDuration() : (v ? v.duration : 0), 0),\n"
+@"      volume: fin(p && p.getVolume ? p.getVolume() : (v ? Math.round(v.volume * 100) : 100), 100),\n"
 @"      signedIn: !!(cfg && cfg.get && cfg.get('LOGGED_IN')),\n"
 @"      queue: queue(),\n"
 @"    };\n"
@@ -377,9 +378,16 @@ static uint64_t copy_str_out(NSString *str, uint8_t *out, uint64_t cap) {
 
 static void push_json_dict(NSDictionary *dict) {
     if (!dict) return;
-    NSError *err = nil;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:&err];
-    if (!data || err) return;
+    NSData *data = nil;
+    @try {
+        NSError *err = nil;
+        data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:&err];
+        if (err) data = nil;
+    } @catch (NSException *ex) {
+        (void)ex;
+        return;
+    }
+    if (!data) return;
     pthread_mutex_lock(&g_ev_mu);
     if (!g_events) g_events = [NSMutableArray array];
     if (g_events.count < 1024) {

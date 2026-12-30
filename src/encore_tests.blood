@@ -29,6 +29,20 @@ test "json_escape quotes and escapes special characters" {
     assert json_escape("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
 }
 
+test "evict_lru_excess removes oldest entries without looping" {
+    let lru: Vec<str> = []
+    let i: u64 = 0u64
+    while i < 130u64 {
+        lru.push("url_${i}")
+        i += 1u64
+    }
+    let evicted = evict_lru_excess(mut lru, 10u64, 128u64)
+    assert evicted.len() == 12u64
+    assert lru.len() == 118u64
+    assert evicted[0u64] == "url_0"
+    assert lru[0u64] == "url_12"
+}
+
 test "headless panel renders compact pill and expanded drawer without error" {
     let s = AppState {
         panel_visible: true

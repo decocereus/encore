@@ -1,5 +1,28 @@
 namespace encore
 
+pub fn evict_lru_excess(mut lru: Vec<str>, incoming: u64, limit: u64) -> Vec<str> {
+    let total = lru.len() + incoming
+    if total <= limit || lru.len() == 0u64 {
+        return []
+    }
+    let excess = total - limit
+    let drop_n = if excess < lru.len() { excess } else { lru.len() }
+    let old = std.mem.take(mut lru)
+    let evicted: Vec<str> = []
+    let kept: Vec<str> = []
+    let i: u64 = 0u64
+    for url in move old {
+        if i < drop_n {
+            evicted.push(move url)
+        } else {
+            kept.push(move url)
+        }
+        i += 1u64
+    }
+    lru = move kept
+    evicted
+}
+
 fn flush_pending_images(
     mut r: ui.app.Runner<WinId, Msg>,
     mut s: AppState
@@ -9,15 +32,9 @@ fn flush_pending_images(
     }
     let batch = std.mem.take(mut s.pending_uploads)
     let uploaded: Vec<(str, ui.ImageId)> = []
-    let evicted: Vec<str> = []
 
     // Evict oldest images if we approach the 256-slot Metal image cap.
-    while s.img_lru.len() + batch.len() > 128u64 && s.img_lru.len() > 0u64 {
-        let old_url = std.Vec.take(mut s.img_lru, 0u64) ?? ""
-        if old_url.len() > 0u64 {
-            evicted.push(old_url)
-        }
-    }
+    let evicted = evict_lru_excess(mut s.img_lru, batch.len(), 128u64)
 
     let _ = r.with_window(.Panel) { mut w =>
         for old_url in evicted {

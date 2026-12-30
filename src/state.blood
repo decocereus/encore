@@ -98,6 +98,8 @@ pub struct AppState {
     // Playlist membership & like cache
     pub editable_playlists: Vec<PlaylistChoice> = []
     pub membership: Map<str, Set<str>> = std.Map.new()
+    pub pending_index_ids: Vec<str> = []
+    pub indexing_in_flight: u64 = 0u64
     pub playlists_loaded: bool = false
     pub playlists_error: Option<str> = .None
     pub indexed_ns: u64 = 0u64
@@ -239,6 +241,8 @@ fn AppState.reset_account_state(mut s: AppState) {
     s.confirming_delete = false
     s.editable_playlists = []
     s.membership.clear()
+    s.pending_index_ids = []
+    s.indexing_in_flight = 0u64
     s.indexed_ns = 0u64
     s.playlists_loaded = false
     s.playlists_error = .None
@@ -861,9 +865,11 @@ fn AppState.handle_platform_json(mut s: AppState, raw: str) needs { EncoreMac, s
             if next.art_url.len() > 0u64 {
                 s.request_image(next.art_url.clone(), 532u32)
             }
+            let q_prefetched: u64 = 0u64
             for q in next.queue {
-                if q.thumb.len() > 0u64 {
+                if q_prefetched < 30u64 && q.thumb.len() > 0u64 {
                     s.request_image(q.thumb.clone(), 96u32)
+                    q_prefetched += 1u64
                 }
             }
             s.player = move next
@@ -1042,7 +1048,7 @@ fn AppState.handle_rpc_result(
                         let next_opt = tcur.next_elem() ?? Option<std.json.Cursor>.None
                         let .Some(item) = next_opt else { break }
                         if parse_track(item) is .Some(tr) {
-                            if tr.thumb.len() > 0u64 {
+                            if tracks.len() < 50u64 && tr.thumb.len() > 0u64 {
                                 s.request_image(tr.thumb.clone(), 96u32)
                             }
                             tracks.push(move tr)
@@ -1127,23 +1133,28 @@ fn AppState.handle_rpc_result(
                 s.indexed_ns = s.now_ns
             }
             for pid in move pending_ids {
-                let args = "{\"id\":${json_escape(pid.clone())}}"
-                s.send_rpc(.PlaylistVideoIds { playlist_id: pid }, "return await window.__ytmbar.playlistVideoIds(id)", args, true)
+                s.pending_index_ids.push(move pid)
             }
+            s.pump_playlist_indexing()
         }
         .PlaylistVideoIds { playlist_id } => {
-            if !ok { return }
-            let set: Set<str> = std.Set.new()
-            if data_opt is .Some(dc) {
-                let dcur = dc
-                loop {
-                    let next_opt = dcur.next_elem() ?? Option<std.json.Cursor>.None
-                    let .Some(item) = next_opt else { break }
-                    let vid = item.as_str() ?? ""
-                    if vid.len() > 0u64 { let _ = set.insert(vid) }
-                }
+            if s.indexing_in_flight > 0u64 {
+                s.indexing_in_flight -= 1u64
             }
-            s.membership.insert(playlist_id, move set)
+            if ok {
+                let set: Set<str> = std.Set.new()
+                if data_opt is .Some(dc) {
+                    let dcur = dc
+                    loop {
+                        let next_opt = dcur.next_elem() ?? Option<std.json.Cursor>.None
+                        let .Some(item) = next_opt else { break }
+                        let vid = item.as_str() ?? ""
+                        if vid.len() > 0u64 { let _ = set.insert(vid) }
+                    }
+                }
+                s.membership.insert(playlist_id, move set)
+            }
+            s.pump_playlist_indexing()
         }
         .LikeStatus { video_id } => {
             if !ok { return }
@@ -1308,6 +1319,29 @@ fn AppState.handle_rpc_result(
                 }
                 save_persisted_state(s.persisted)
             }
+        }
+    }
+}
+
+fn AppState.pump_playlist_indexing(mut s: AppState) needs { EncoreMac } {
+    while s.indexing_in_flight < 4u64 && s.pending_index_ids.len() > 0u64 {
+        let old = std.mem.take(mut s.pending_index_ids)
+        let picked = ""
+        let rest: Vec<str> = []
+        let first = true
+        for pid in move old {
+            if first {
+                picked = move pid
+                first = false
+            } else {
+                rest.push(move pid)
+            }
+        }
+        s.pending_index_ids = move rest
+        if picked.len() > 0u64 {
+            s.indexing_in_flight += 1u64
+            let args = "{\"id\":${json_escape(picked)}}"
+            s.send_rpc(.PlaylistVideoIds { playlist_id: picked }, "return await window.__ytmbar.playlistVideoIds(id)", args, true)
         }
     }
 }
