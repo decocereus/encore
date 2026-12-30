@@ -41,21 +41,27 @@ fn flush_pending_images(
             if s.img_ids.lookup_str(old_url.clone()) is .Some(old_id) {
                 w.release_image(old_id)
                 let _ = s.img_ids.remove(old_url.clone())
-                let _ = s.img_requested.remove(old_url)
+                let _ = s.img_requested_px.remove(old_url)
             }
         }
         for item in batch {
             let rgba = take_image_rgba(item.req_id, item.byte_len)
             if rgba.len() >= item.w * item.h * 4u64 && item.w > 0u64 && item.h > 0u64 {
-                let id = w.upload_image(rgba.view_of(), item.w, item.h)
+                let id = match s.img_ids.lookup_str(item.url.clone()) {
+                    .Some(existing) => w.replace_image(existing, rgba.view_of(), item.w, item.h)
+                    .None => w.upload_image(rgba.view_of(), item.w, item.h)
+                }
                 uploaded.push((item.url.clone(), id))
             }
         }
     }
 
     for (url, id) in uploaded {
+        let already = s.img_ids.contains_str(url.clone())
         s.img_ids.insert(url.clone(), id)
-        s.img_lru.push(url.clone())
+        if !already {
+            s.img_lru.push(url.clone())
+        }
     }
     if uploaded.len() > 0u64 {
         r.invalidate(.Panel)

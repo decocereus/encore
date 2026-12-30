@@ -271,7 +271,15 @@ fn draw_now_playing_tab(s: AppState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods {}, .DislikeCurrent)
         }
         v.space()
-        remote_art(mut v, s, "big_art", s.player.art_url.clone(), 266.0, 18.0)
+        let art_wrap_st = v.style(ui.Style {
+            radius: 18.0
+            shadow_blur: 16.0
+            shadow_dy: 8.0
+            shadow_alpha: 0.30
+        })
+        v.row("big_art_wrap", ui.Box { w: .Fixed { pt: 266.0 }, h: .Fixed { pt: 266.0 }, style: art_wrap_st }) { mut v =>
+            remote_art(mut v, s, "big_art", s.player.art_url.clone(), 266.0, 18.0)
+        }
         v.space()
 
         // Like + Title/Artist + Save

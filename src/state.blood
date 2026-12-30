@@ -120,7 +120,7 @@ pub struct AppState {
     pub next_rpc_id: u64 = 1u64
     pub rpcs: Vec<RpcTag> = []
     pub next_img_req_id: u64 = 1u64
-    pub img_requested: Map<str, u64> = std.Map.new()
+    pub img_requested_px: Map<str, u32> = std.Map.new()
     pub img_req_url: Map<u64, str> = std.Map.new()
     pub img_ids: Map<str, ui.ImageId> = std.Map.new()
     pub img_lru: Vec<str> = []
@@ -210,12 +210,14 @@ pub fn AppState.panel_height(s: AppState) -> f32 {
 
 pub fn AppState.request_image(mut s: AppState, url: str, target_px: u32) needs { EncoreMac } {
     if url.len() == 0u64 { return }
-    if s.img_ids.contains_str(url.clone()) || s.img_requested.contains_str(url.clone()) {
-        return
+    if s.img_requested_px.lookup_str(url.clone()) is .Some(prev_px) {
+        if prev_px >= target_px {
+            return
+        }
     }
     let id = s.next_img_req_id
     s.next_img_req_id += 1u64
-    s.img_requested.insert(url.clone(), id)
+    s.img_requested_px.insert(url.clone(), target_px)
     s.img_req_url.insert(id, url.clone())
     fetch_image_str(id, url, target_px)
 }
@@ -863,12 +865,12 @@ fn AppState.handle_platform_json(mut s: AppState, raw: str) needs { EncoreMac, s
                 s.scrubbing = .None
             }
             if next.art_url.len() > 0u64 {
-                s.request_image(next.art_url.clone(), 532u32)
+                s.request_image(next.art_url.clone(), 544u32)
             }
             let q_prefetched: u64 = 0u64
             for q in next.queue {
                 if q_prefetched < 30u64 && q.thumb.len() > 0u64 {
-                    s.request_image(q.thumb.clone(), 96u32)
+                    s.request_image(q.thumb.clone(), 128u32)
                     q_prefetched += 1u64
                 }
             }
@@ -1006,7 +1008,7 @@ fn AppState.handle_rpc_result(
                     let .Some(item) = next_opt else { break }
                     if parse_playlist(item) is .Some(p) {
                         if !p.is_liked_music() && p.thumb.len() > 0u64 {
-                            s.request_image(p.thumb.clone(), 128u32)
+                            s.request_image(p.thumb.clone(), 160u32)
                         }
                         list.push(move p)
                     }
@@ -1036,7 +1038,7 @@ fn AppState.handle_rpc_result(
                     thumb: final_thumb.clone()
                 }
                 if !hdr.is_liked_music() && final_thumb.len() > 0u64 {
-                    s.request_image(final_thumb, 192u32)
+                    s.request_image(final_thumb, 256u32)
                 }
                 let editable = dc.bool_or("editable", false) ?? false
                 let priv_raw = dc.str_or("privacy", "") ?? ""
@@ -1049,7 +1051,7 @@ fn AppState.handle_rpc_result(
                         let .Some(item) = next_opt else { break }
                         if parse_track(item) is .Some(tr) {
                             if tracks.len() < 50u64 && tr.thumb.len() > 0u64 {
-                                s.request_image(tr.thumb.clone(), 96u32)
+                                s.request_image(tr.thumb.clone(), 128u32)
                             }
                             tracks.push(move tr)
                         }
@@ -1080,7 +1082,7 @@ fn AppState.handle_rpc_result(
                     let .Some(item) = next_opt else { break }
                     if parse_track(item) is .Some(tr) {
                         if tr.thumb.len() > 0u64 {
-                            s.request_image(tr.thumb.clone(), 96u32)
+                            s.request_image(tr.thumb.clone(), 128u32)
                         }
                         tracks.push(move tr)
                     }

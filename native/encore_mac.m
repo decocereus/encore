@@ -65,6 +65,17 @@ static NSString *const kBridgeScript =
 @"      selected: el.hasAttribute('selected'),\n"
 @"    }));\n"
 @"  }\n"
+@"  function bestArt(artwork) {\n"
+@"    if (!artwork || !artwork.length) return '';\n"
+@"    let best = artwork[artwork.length - 1];\n"
+@"    let bestW = 0;\n"
+@"    for (const a of artwork) {\n"
+@"      const m = a && a.sizes && String(a.sizes).match(/(\\d+)x(\\d+)/);\n"
+@"      const w = m ? parseInt(m[1], 10) : 0;\n"
+@"      if (w >= bestW && a && a.src) { bestW = w; best = a; }\n"
+@"    }\n"
+@"    return (best && best.src) || '';\n"
+@"  }\n"
 @"  function read() {\n"
 @"    const v = video();\n"
 @"    const p = player();\n"
@@ -78,7 +89,7 @@ static NSString *const kBridgeScript =
 @"      title: (md && md.title) || '',\n"
 @"      artist: (md && md.artist) || '',\n"
 @"      album: (md && md.album) || '',\n"
-@"      art: md && md.artwork && md.artwork.length ? md.artwork[md.artwork.length - 1].src : '',\n"
+@"      art: bestArt(md && md.artwork),\n"
 @"      playing: !!v && !v.paused && !v.ended,\n"
 @"      position: fin(p && p.getCurrentTime ? p.getCurrentTime() : (v ? v.currentTime : 0), 0),\n"
 @"      duration: fin(p && p.getDuration ? p.getDuration() : (v ? v.duration : 0), 0),\n"
@@ -1384,55 +1395,103 @@ void encore_mac_update_now_playing(const uint8_t *json, uint64_t len) {
     }
 }
 
+static NSString *upgrade_art_url(NSString *urlStr, uint32_t targetPx) {
+    if (!urlStr || urlStr.length == 0) return urlStr;
+    NSURL *u = [NSURL URLWithString:urlStr];
+    NSString *host = u.host.lowercaseString ?: @"";
+    if ([host containsString:@"googleusercontent.com"] || [host containsString:@"ggpht.com"]) {
+        uint32_t want = targetPx >= 256 ? 600u : 256u;
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"=w\\d+-h\\d+" options:0 error:nil];
+        if (re) {
+            NSString *rep = [NSString stringWithFormat:@"=w%u-h%u", want, want];
+            NSString *out = [re stringByReplacingMatchesInString:urlStr options:0 range:NSMakeRange(0, urlStr.length) withTemplate:rep];
+            if (![out isEqualToString:urlStr]) return out;
+        }
+        NSRegularExpression *reS = [NSRegularExpression regularExpressionWithPattern:@"=s\\d+" options:0 error:nil];
+        if (reS) {
+            NSString *rep = [NSString stringWithFormat:@"=s%u", want];
+            NSString *out = [reS stringByReplacingMatchesInString:urlStr options:0 range:NSMakeRange(0, urlStr.length) withTemplate:rep];
+            if (![out isEqualToString:urlStr]) return out;
+        }
+    } else if ([host containsString:@"ytimg.com"]) {
+        if ([urlStr containsString:@"/default.jpg"]) {
+            return [urlStr stringByReplacingOccurrencesOfString:@"/default.jpg" withString:@"/hqdefault.jpg"];
+        }
+        if ([urlStr containsString:@"/mqdefault.jpg"]) {
+            return [urlStr stringByReplacingOccurrencesOfString:@"/mqdefault.jpg" withString:@"/hqdefault.jpg"];
+        }
+    }
+    return urlStr;
+}
+
+static void decode_and_publish_image(uint64_t req_id, NSData *data, uint32_t sz) {
+    @autoreleasepool {
+        CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+        if (!src) return;
+        CGImageRef cg = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+        CFRelease(src);
+        if (!cg) return;
+
+        size_t iw = CGImageGetWidth(cg);
+        size_t ih = CGImageGetHeight(cg);
+        if (iw == 0 || ih == 0) { CGImageRelease(cg); return; }
+
+        // Center-crop to square so wide video thumbnails fill cleanly.
+        size_t side = iw < ih ? iw : ih;
+        CGRect cropRect = CGRectMake((CGFloat)(iw - side) * 0.5, (CGFloat)(ih - side) * 0.5,
+                                     (CGFloat)side, (CGFloat)side);
+        CGImageRef cropped = CGImageCreateWithImageInRect(cg, cropRect);
+        CGImageRelease(cg);
+        if (!cropped) return;
+
+        size_t outBytes = (size_t)sz * (size_t)sz * 4u;
+        NSMutableData *rgba = [NSMutableData dataWithLength:outBytes];
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(
+            rgba.mutableBytes, sz, sz, 8, (size_t)sz * 4u, cs,
+            (CGBitmapInfo)(kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast)
+        );
+        CGColorSpaceRelease(cs);
+        if (ctx) {
+            CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+            CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)sz, (CGFloat)sz), cropped);
+            CGContextRelease(ctx);
+            pthread_mutex_lock(&g_img_mu);
+            if (!g_images) g_images = [NSMutableDictionary dictionary];
+            g_images[@(req_id)] = rgba;
+            pthread_mutex_unlock(&g_img_mu);
+            push_json_dict(@{ @"kind": @"image_ready", @"id": @(req_id),
+                              @"w": @(sz), @"h": @(sz), @"len": @(outBytes) });
+        }
+        CGImageRelease(cropped);
+    }
+}
+
 void encore_mac_fetch_image(uint64_t req_id, const uint8_t *url_bytes, uint64_t url_len, uint32_t target_px) {
     @autoreleasepool {
-        NSString *urlStr = str_from_slice(url_bytes, url_len);
-        NSURL *url = [NSURL URLWithString:urlStr];
-        if (!url) return;
+        NSString *origStr = str_from_slice(url_bytes, url_len);
         uint32_t sz = target_px < 32 ? 32 : (target_px > 600 ? 600 : target_px);
+        NSString *bestStr = upgrade_art_url(origStr, sz);
+        NSURL *url = [NSURL URLWithString:bestStr] ?: [NSURL URLWithString:origStr];
+        if (!url) return;
+        BOOL upgraded = ![bestStr isEqualToString:origStr];
         NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
                                                                  completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-            (void)resp;
-            if (err || !data || data.length == 0) return;
-            @autoreleasepool {
-                CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-                if (!src) return;
-                CGImageRef cg = CGImageSourceCreateImageAtIndex(src, 0, NULL);
-                CFRelease(src);
-                if (!cg) return;
-
-                size_t iw = CGImageGetWidth(cg);
-                size_t ih = CGImageGetHeight(cg);
-                if (iw == 0 || ih == 0) { CGImageRelease(cg); return; }
-
-                // Center-crop to square so wide video thumbnails fill cleanly.
-                size_t side = iw < ih ? iw : ih;
-                CGRect cropRect = CGRectMake((CGFloat)(iw - side) * 0.5, (CGFloat)(ih - side) * 0.5,
-                                             (CGFloat)side, (CGFloat)side);
-                CGImageRef cropped = CGImageCreateWithImageInRect(cg, cropRect);
-                CGImageRelease(cg);
-                if (!cropped) return;
-
-                size_t outBytes = (size_t)sz * (size_t)sz * 4u;
-                NSMutableData *rgba = [NSMutableData dataWithLength:outBytes];
-                CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-                CGContextRef ctx = CGBitmapContextCreate(
-                    rgba.mutableBytes, sz, sz, 8, (size_t)sz * 4u, cs,
-                    (CGBitmapInfo)(kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast)
-                );
-                CGColorSpaceRelease(cs);
-                if (ctx) {
-                    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-                    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)sz, (CGFloat)sz), cropped);
-                    CGContextRelease(ctx);
-                    pthread_mutex_lock(&g_img_mu);
-                    if (!g_images) g_images = [NSMutableDictionary dictionary];
-                    g_images[@(req_id)] = rgba;
-                    pthread_mutex_unlock(&g_img_mu);
-                    push_json_dict(@{ @"kind": @"image_ready", @"id": @(req_id),
-                                      @"w": @(sz), @"h": @(sz), @"len": @(outBytes) });
-                }
-                CGImageRelease(cropped);
+            NSInteger code = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 200;
+            if (!err && code >= 200 && code < 300 && data && data.length > 0) {
+                decode_and_publish_image(req_id, data, sz);
+                return;
+            }
+            if (upgraded) {
+                NSURL *fallback = [NSURL URLWithString:origStr];
+                if (!fallback) return;
+                [[[NSURLSession sharedSession] dataTaskWithURL:fallback
+                                             completionHandler:^(NSData *fbData, NSURLResponse *fbResp, NSError *fbErr) {
+                    (void)fbResp;
+                    if (!fbErr && fbData && fbData.length > 0) {
+                        decode_and_publish_image(req_id, fbData, sz);
+                    }
+                }] resume];
             }
         }];
         [task resume];
